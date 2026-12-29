@@ -2,7 +2,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { ask, keyCheck, HAIKU, SONNET, PROMPTS, obj, list, str, bool, int, maybe } from './claude.js';
 import { adCopy, parseAdLibrary, kindOf, lowestRival, sameLink, packOld, suggestPrices, parseKalodata, fromKalodataApi } from './calc.js';
-import { ICONS, LOOKS, MARK, optionsFor, emptySpots, hasOldSamples, typedReviews, fileFor, lookFor, holidayKeys, templateKeys, tryLook, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
+import { ICONS, LOOKS, MARK, optionsFor, emptySpots, hasOldSamples, typedReviews, fileFor, lookFor, holidayKeys, templateKeys, tryLook, buildTemplate, isGift, YEAR_ROUND, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
 import { isOn, passMark, POINTS, totalScore } from './rules.js';
 import { isSample, samplesOf, samplesOn } from './samples.js';
 import { domainOf, get, readPage, safeUrl, tidyList, tidyVideos } from './read.js';
@@ -161,7 +161,7 @@ async function writePage(product_id: string, step: Step, change = '', score: any
   const ads: any[] = must(await db.from('ads').select('hook,offer').eq('product_id', product_id).order('days_running', { ascending: false }).limit(12));
   const probs = [...new Set(ideas.flatMap((s) => s.found?.problems || []))].slice(0, 12), hooks = ads.map((a) => a.hook).filter(Boolean).join('\n') || 'none', vids = c.assets.filter((a) => a.selected && a.kind === 'video');
   const own = isOn(c.settings, 'b_own') ? await ownPages() : '', old = c.product.page, now = change && old ? { ...old, sections: old.sections.map((s: any) => ({ heading: s.heading, body: s.body, photo_number: pics.findIndex((a) => a.id === s.asset_id) + 1 })), videos: undefined, video_sections: (old.videos || []).map((v: any) => ({ heading: v.heading, body: v.body, video_numbers: v.ids.map((id: string) => vids.findIndex((a) => a.id === id) + 1).filter(Boolean) })), accepted: undefined, unsupported: undefined, checked_key: undefined, plan: undefined, score: undefined } : null;
-  const who = `WHO BUYS: ${c.product.for_gift ? 'someone buying a GIFT for a person they love' : 'someone buying it for THEMSELVES'}`, tag = (t: string) => t.replace(/<\/?page>/gi, '');
+  const who = `WHO BUYS: ${isGift(c.product) ? 'someone buying a GIFT for a person they love' : 'someone buying it for THEMSELVES'}${c.product.template_base === 'valentine' ? `\n${YEAR_ROUND}` : ''}`, tag = (t: string) => t.replace(/<\/?page>/gi, '');
   const media = `PHOTOS:\n${pics.map((p, i) => `${i + 1}. ${p.shows || p.alt || 'product photo'}`).join('\n')}\n\nVIDEOS:\n${vids.map((v, i) => `${i + 1}. ${v.alt || 'you were not told what this one shows'}`).join('\n') || 'none'}`;
   let plan = change ? old?.plan : null;
   if (!plan && isOn(c.settings, 'b_plan')) {
@@ -187,7 +187,7 @@ const scoreKey = async (page: any) => pageKey({ ...page, plan: 0 }, 'score');
 async function scorePage(p: any, assets: any[], settings: any) {
   const pics = assets.filter((a) => a.selected), names = Object.keys(POINTS);
   const r = await ask(db, { product: p.id, purpose: 'Score page', model: SONNET, system: PROMPTS.score(settings), maxTokens: 2500, schema: obj({ points: obj(Object.fromEntries(names.map((k) => [k, int]))), weak: list(obj({ where: str, words: str, fix: str })) }),
-    content: `WHO BUYS: ${p.for_gift ? 'a gift giver' : 'the person who will use it'}. ${p.page.plan?.buyer || ''}\n\nFACTS:\n<page>${factText(p)}</page>\n\nPHOTOS AND VIDEOS:\n${pics.map((a) => `${a.kind}: ${a.kind === 'video' ? a.alt || 'demo video' : a.shows || a.alt || 'product photo'}`).join('\n')}\n\nPAGE:\n<page>${pageTexts(p.page).map(([w, t]: any) => `[${w}] ${t}`).join('\n')}</page>` });
+    content: `WHO BUYS: ${isGift(p) ? 'a gift giver' : 'the person who will use it'}. ${p.page.plan?.buyer || ''}${p.template_base === 'valentine' ? `\n${YEAR_ROUND}` : ''}\n\nFACTS:\n<page>${factText(p)}</page>\n\nPHOTOS AND VIDEOS:\n${pics.map((a) => `${a.kind}: ${a.kind === 'video' ? a.alt || 'demo video' : a.shows || a.alt || 'product photo'}`).join('\n')}\n\nPAGE:\n<page>${pageTexts(p.page).map(([w, t]: any) => `[${w}] ${t}`).join('\n')}</page>` });
   return { total: totalScore(r.points, settings), points: r.points, weak: r.weak.slice(0, 6).map((x: any) => ({ where: x.where.slice(0, 60), words: x.words.slice(0, 200), fix: x.fix.slice(0, 300) })), key: await scoreKey(p.page) };
 }
 /** One round: score the page, and rewrite the weak parts if it is under your number. Autopilot runs it again until it passes or has had 2 rewrites. The best version is always the one that is kept. */

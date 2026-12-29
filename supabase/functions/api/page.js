@@ -3,9 +3,13 @@ import { ends95, n } from './calc.js';
 import { isOn } from './rules.js';
 import { sampleSection } from './samples.js';
 // Looks you can start from. The original templates are only ever read, never changed.
-export const LOOKS = { 'universal-pro': { name: 'Universal Pro', base: 'universal-pro', tags: [] }, valentine: { name: "Valentine's", base: 'valentine-hug', tags: ['valentines'] },
+export const LOOKS = { 'universal-pro': { name: 'Universal Pro', base: 'universal-pro', tags: [] }, valentine: { name: "Red gift template (Valentine's sale bar on top)", base: 'valentine-hug', tags: ['valentines'] },
   // Works on any Shopify theme: copies the store's normal product page and adds plain sections to it.
   store: { name: "Your store's normal page", base: null, tags: [] } };
+// The red gift template sells all year. Only the bar at the top says Valentine's, and the theme adds that bar by itself.
+export const YEAR_ROUND = `PAGE STYLE: the red gift template. Sell this as a gift for any day of the year: a birthday, an anniversary, or just because. The store's own bar at the top already says Valentine's. You never do. Never write Valentine's, February, March, a countdown, or a last day to order.`;
+export const isGift = (p) => p?.for_gift === true || p?.template_base === 'valentine';
+const HOLIDAY_WORDS = /valentine\S*|\bfebruary\b|\bfeb\.? ?\d+/i;
 export const fileFor = (base) => (base ? `templates/product.${base}.json` : 'templates/product.json');
 // Any template you make named universal-something shows up in the picker by itself. Pages made for one product (universal-pro-…, universal-health) stay out.
 const HOLIDAY = /^universal-(?!pro(?:-|$)|health$)(?!.*-pt-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -125,6 +129,7 @@ export function checkPage(page, { product, assets, settings, permissions }) {
   if (on('c_long') && String(page.description || '').split(/\s+/).length > 90) warn('Description', 'Keep it under about 90 words.');
   const want = days(settings).replace('–', '-');
   for (const [where, text] of pageTexts(page)) {
+    if (product?.template_base === 'valentine' && HOLIDAY_WORDS.test(text)) stop(where, `Take out "${text.match(HOLIDAY_WORDS)[0]}". This page sells gifts all year. Only the top bar says Valentine's.`);
     if (on('c_links') && /https?:|www\.|<\s*a\b|\]\(/i.test(text)) stop(where, 'No links allowed here.');
     if (on('c_numbers') && FAKE.test(text)) warn(where, `"${text.match(FAKE)[0]}": make sure this number is real.`);
     if (on('c_hype') && HYPE.test(text)) warn(where, `"${text.match(HYPE)[0]}" needs to be true.`);
@@ -240,7 +245,7 @@ function buildPresela(base, { page, settings, reviews, images, keepCount, option
   });
   // Videos go between the picture sections, so the page keeps moving.
   (page.videos || []).forEach((v, i) => { const html = videoHtml(v, videos, images); if (!html) return; const id = `pt_video_${i + 1}`; S[id] = { ...block(html), name: `Videos ${i + 1}` }; story.splice(Math.min(story.length, 1 + i * 2), 0, id); });
-  // Valentine's templates carry a story written for one gift (like the hug necklace). Your picture sections take its place.
+  // The red gift templates carry a story written for one gift (like the hug necklace). Your picture sections take its place.
   for (const k of [...t.order]) if (/^presela-valentine-/.test(S[k]?.type)) { t.order.splice(t.order.indexOf(k), 1); delete S[k]; }
   const css = t.order.indexOf('presela_story'); t.order.splice((css >= 0 ? css : t.order.indexOf('main')) + 1, 0, ...story);
 

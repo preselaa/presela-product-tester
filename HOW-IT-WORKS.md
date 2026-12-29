@@ -166,6 +166,7 @@ A page can't go live with samples. `approve` reads the real page file from Shopi
 
 **Templates to choose from**
 - `universal-pro`, `valentine` (copied from `valentine-hug`), and `store` (any theme's normal product page).
+- `valentine` is shown as "Red gift template (Valentine's sale bar on top)". It sells gifts for any day: birthday, anniversary, just because. Only the top bar says Valentine's, and the theme adds it from the `valentines` tag. The page words never say Valentine's or February, and never use a countdown or a last day to order. The writer is told this (`YEAR_ROUND`), and `checkPage` stops the page if a word slips in. Pages with this style are always written for a gift giver.
 - Any template named `universal-<word>` shows up by itself. `universal-pro-<something>` and `universal-health` are left out because they were made for one product.
 
 **Theme support.** `-pt-` in the template name is the marker. A few lines in the theme look for it so the Buy boxes show each pack's own price. Those lines are in `snippets/presela-purchase.liquid`, `blocks/_product-media-gallery.liquid`, `snippets/product-media-gallery-content.liquid` and `layout/theme.liquid`.

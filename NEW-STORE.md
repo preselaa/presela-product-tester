@@ -17,6 +17,6 @@ About 30 minutes. The first part is for whoever installs it. The store owner doe
 Log in to the new site and open **Setup**. It walks through Claude, the Shopify app, the theme and the Grab button, and ticks off each one.
 
 ## Good to know
-- **Page style:** other stores should use "Your store's normal page". Universal Pro and Valentine's only show up if the store's theme has them.
+- **Page style:** other stores should use "Your store's normal page". Universal Pro and the red gift template only show up if the store's theme has them.
 - **The theme must be connected to GitHub.** Shopify does not let most apps edit theme files directly.
 - **Claude costs** are paid by the owner of the Claude key. The daily cap is in Settings.
