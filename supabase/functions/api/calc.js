@@ -51,7 +51,7 @@ export function parseAdLibrary(text, today = new Date()) {
     const d = s ? new Date(s[1].replace('.', '') + ' UTC') : null;
     const ok = d && !isNaN(d);
     return { library_id: id, started_on: ok ? d.toISOString().slice(0, 10) : null,
-      days_running: ok ? Math.max(0, Math.floor((today - d) / 864e5)) : null, body: part.slice(0, 1500) };
+      days_running: ok ? Math.max(0, Math.floor((today - d) / 864e5)) : null, copies: Math.max(1, Number((part.slice(0, 1200).match(/([\d,]+)\s+ads?\s+use this creative/i) || [])[1]?.replace(/,/g, '')) || 1), body: part.slice(0, 1500) };
   }).filter((a) => a.library_id);
   const seen = new Set();
   return { total, ads: ads.filter((a) => !seen.has(a.library_id) && seen.add(a.library_id)) };
@@ -99,3 +99,32 @@ export function fromKalodataApi(d) {
 
 /** Old price for a pack = what the same number costs bought one at a time. True, and it shows the saving. */
 export const packOld = (one, qty, now) => { const v = Math.floor(round2(n(one) * qty) - 0.95) + 0.95; return n(one) !== null && v > (n(now) ?? 0) ? round2(v) : null; };
+
+const adWords = (x) => String(x || '').toLowerCase().replace(/https?:\S+/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** The ad's own words, without the Ad Library's labels around them. */
+export const adCopy = (body) => (String(body || '').split(/\bSponsored\b/i)[1] || '').replace(/\s+/g, ' ').trim().slice(0, 600);
+/** Same ad = the same first words. Stores that copy an ad almost always keep the opening. */
+const sameKey = (a) => { const w = adWords(a.words || a.hook).split(' ').filter(Boolean); return w.length >= 3 ? w.slice(0, 9).join(' ') : `id:${a.library_id || a.id}`; };
+export const adDays = (a, today = new Date()) => (a.started_on ? Math.max(0, Math.floor((today - new Date(a.started_on)) / 864e5)) : n(a.days_running));
+
+/** Puts copies of the same ad together and says if the idea is worth running. Rules only, so the same numbers always give the same answer. */
+export function adPlan(p, ads, breakeven = null, today = new Date()) {
+  const by = new Map(); for (const a of ads || []) { const k = sameKey(a); by.set(k, [...(by.get(k) || []), a]); }
+  const groups = [...by.values()].map((l) => { const s = [...l].sort((a, b) => (adDays(b, today) || 0) - (adDays(a, today) || 0)), days = adDays(s[0], today) || 0, copies = l.reduce((t, a) => t + (n(a.copies) || 1), 0), stores = new Set(l.map((a) => String(a.advertiser).toLowerCase())).size, fresh = Math.min(...l.map((a) => adDays(a, today) ?? 999));
+    return { hook: s[0].hook || String(s[0].words || '').slice(0, 90), top: s[0], days, copies, stores, scaling: copies >= 3 && fresh <= 14, grade: days >= 30 && copies >= 3 ? 'strong' : days >= 30 || (days >= 14 && copies >= 3) ? 'good' : days >= 14 || copies >= 3 ? 'early' : 'weak' }; });
+  const rank = { strong: 3, good: 2, early: 1, weak: 0 }; groups.sort((a, b) => rank[b.grade] - rank[a.grade] || b.days - a.days || b.copies - a.copies);
+  const best = groups[0], live = n(p.active_ads), t = p.tiktok, why = [], add = (ok, text) => why.push({ ok, text }); if (!best) return { groups, why, answer: 'none', title: 'No ads read yet', next: 'Open the Ad Library and click Grab.' };
+  add(best.days >= 30 ? true : best.days >= 14 ? null : false, `The best ad has run ${best.days} day${best.days === 1 ? '' : 's'}. ${best.days >= 30 ? 'Stores do not keep paying for a loser that long.' : best.days >= 14 ? 'Promising, but not proven.' : 'Too new to trust.'}`);
+  add(best.copies >= 3 ? true : null, `${best.copies === 1 ? 'Only 1 copy of it is' : `${best.copies} copies of it are`} running. ${best.scaling ? 'New copies started in the last 2 weeks, so it is being pushed harder.' : best.copies >= 3 ? 'More copies means more money behind it.' : 'Winners usually have more.'}`);
+  const crowded = best.stores >= 5 || (live !== null && live >= 250);
+  add(best.stores >= 5 ? false : best.stores >= 2 ? null : true, best.stores === 1 ? 'Only one store runs it.' : `${best.stores} stores run the same ad. ${best.stores >= 5 ? 'Buyers have seen it.' : 'Others are starting to copy it.'}`);
+  if (live !== null) add(live < 100 ? true : live < 250 ? null : false, `${live} active ads for this product. ${live < 100 ? 'Not crowded.' : live < 250 ? 'Getting busy.' : 'Very crowded.'}`); else add(null, 'Active ad count is missing.');
+  if (t) { const sold = n(t.sold), tr = t.trend?.length >= 14 ? t.trend : null, half = tr && Math.floor(tr.length / 2), sum = (x) => x.reduce((q, y) => q + y, 0), up = tr ? sum(tr.slice(half)) / Math.max(1, sum(tr.slice(0, half))) : null; add(up !== null && up < 0.7 ? false : sold >= 1000 ? true : null, `Kalodata: ${sold === null ? 'no sold count' : `${sold.toLocaleString('en-US')} sold`} in ${String(t.period || 'the last 30 days').toLowerCase()}.${up === null ? '' : up < 0.7 ? ' Sales are dropping.' : up > 1.3 ? ' Sales are growing.' : ' Sales are steady.'}`); } else add(null, 'No Kalodata numbers yet.');
+  const poor = breakeven !== null && breakeven < 10; if (breakeven !== null) add(breakeven >= 15 ? true : breakeven >= 10 ? null : false, `You break even at $${breakeven.toFixed(2)} a sale. ${breakeven >= 15 ? 'Good room for ads.' : breakeven >= 10 ? 'Tight.' : 'Too little room for ads.'}`); else add(null, 'Add your cost and price to see your room for ads.');
+  const out = (answer, title, next) => ({ groups, why, answer, title, next, best });
+  if (poor) return out('no', 'Not yet. Fix the price first', 'Raise the price or find a cheaper supplier. Even a winning ad loses money at this price.');
+  if (rank[best.grade] === 0) return out('no', 'No. Nothing here is proven', 'Do not copy these. Test your own idea, or check again in 2 weeks.');
+  if (best.grade === 'early') return out('wait', 'Not yet. It is too early to tell', 'Save it and grab the Ad Library again in a week. If it is still running with more copies, make your version.');
+  if (crowded) return out('twist', 'Use the idea, but change the opening', 'The idea works, but buyers have seen this ad. Keep the pain and the demo. Make a new first 3 seconds and a new headline.');
+  return out('yes', best.grade === 'strong' ? 'Yes. Make your own version of this ad' : 'Worth a test. Make your own version', 'Keep the same hook idea, order and length. Film or make your own video, and write your own words.');
+}

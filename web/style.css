@@ -71,3 +71,21 @@ form[aria-busy] button:not([type=button]),button[aria-busy]{opacity:.65;cursor:p
 .pvbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--navy);color:#fff;border-radius:12px;padding:14px}.pvbar p{color:#cfd9f5;font-size:15px}.pvbar .grow{flex:1 1 260px}.seg{display:flex}.seg button{border-radius:0}.seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0;border-left:0}.seg button[aria-pressed=true]{background:var(--mark);color:var(--ink);border-color:var(--mark)}
 .stage{display:grid;justify-items:center}.stage iframe{width:min(100%,390px);height:max(640px,calc(100dvh - 190px));border:0;background:#fff;border-radius:12px;box-shadow:0 10px 40px rgba(10,24,54,.18)}.stage iframe.wide{width:100%}
 fieldset{border:1px solid var(--line);border-radius:10px;padding:12px;margin:0;min-width:0}
+
+/* The typing line only shows inside boxes you can type in */
+body{caret-color:transparent;cursor:default}input,textarea,select{caret-color:var(--ink)}input:not([type=checkbox],[type=radio],[type=color],[type=file],[type=range]),textarea{cursor:text}select{cursor:pointer}
+/* popups */
+dialog .x{position:absolute;top:12px;right:12px;z-index:2;width:44px;min-height:44px;height:44px;padding:0;font-size:28px;line-height:1;border:0;background:#fff;color:var(--navy);justify-content:center}dialog h2{padding-right:44px}dialog .x:hover{background:var(--info)}
+.looklist{max-height:min(320px,38dvh);overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px 14px}
+/* reviews */
+.reviews h4{margin:0;font:700 19px/1.2 Bri}.study{background:var(--info);border-radius:12px;padding:18px;display:grid;gap:12px}.study details .g2{align-items:start;margin:10px 0}
+.spot{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border:1px solid var(--line);border-radius:12px;overflow:hidden}.spot>:only-child{grid-column:1/-1}.spot>div{padding:16px;display:grid;gap:10px;align-content:start}.spot .want{background:#f6f8fd;border-left:1px solid var(--line);font-size:16px}.spot.real{border-color:var(--good)}
+.rv{display:grid;gap:8px}.rv p{overflow-wrap:anywhere}.rv.smp{border:1.5px dashed var(--line);border-radius:10px;padding:12px;color:var(--mut)}.rv select{width:auto}.stars{color:#a86f00;letter-spacing:1px}
+@media(max-width:900px){.spot{grid-template-columns:1fr}.spot .want{border-left:0;border-top:1px solid var(--line)}}
+.launch .g2{align-items:end}.wrap{max-width:2000px}
+
+/* should I run the same ad */
+.steps,.why{list-style:none;margin:0;padding:0;display:grid;gap:10px}.steps li{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}.steps li>span{flex:1 1 240px}.steps .done>span{color:var(--good)}
+.answer{border-radius:12px;padding:18px;display:grid;gap:6px;background:var(--warnbg)}.answer h3{font-size:24px}.answer.yes{background:var(--goodbg)}.answer.no{background:var(--badbg)}
+.why li{display:grid;grid-template-columns:54px 1fr;gap:10px}.why .y b{color:var(--good)}.why .n b{color:var(--bad)}.why .m b{color:var(--warn)}
+.scroll{overflow-x:auto}.plan table{width:100%;border-collapse:collapse;min-width:520px;font-size:16px}.plan th,.plan td{text-align:left;padding:10px 12px 10px 0;border-top:1px solid var(--line);vertical-align:top}.plan th{border:0;color:var(--mut);font-size:15px}.plan td:nth-child(n+2){font-variant-numeric:tabular-nums}

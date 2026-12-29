@@ -9,10 +9,13 @@ export const LOOKS = { 'universal-pro': { name: 'Universal Pro', base: 'universa
 export const fileFor = (base) => (base ? `templates/product.${base}.json` : 'templates/product.json');
 // Any template you make named universal-something shows up in the picker by itself. Pages made for one product (universal-pro-…, universal-health) stay out.
 const HOLIDAY = /^universal-(?!pro(?:-|$)|health$)(?!.*-pt-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
-export const lookFor = (key) => (Object.hasOwn(LOOKS, key) ? LOOKS[key] : HOLIDAY.test(key) ? { name: key.replace('universal-', '').replace(/-/g, ' ').replace(/\b[a-z]/g, (c) => c.toUpperCase()), base: key, tags: [] } : null);
+// You can also add any other template from your theme. Pages this tool made (-pt-) can't be copied from.
+const OTHER = /^(?!.*-pt-)[a-z0-9][a-z0-9_-]{0,59}$/;
+export const lookFor = (key) => (typeof key !== 'string' ? null : Object.hasOwn(LOOKS, key) ? LOOKS[key] : OTHER.test(key) ? { name: (HOLIDAY.test(key) ? key.replace('universal-', '') : key).replace(/[-_]/g, ' ').replace(/\b[a-z]/g, (c) => c.toUpperCase()), base: key, tags: [] } : null);
+export const templateKeys = (files) => files.map((f) => (f.match(/^templates\/product\.(.+)\.json$/) || [])[1]).filter((k) => k && OTHER.test(k) && !Object.values(LOOKS).some((l) => l.base === k)).sort();
 export const holidayKeys = (files) => files.map((f) => (f.match(/^templates\/product\.(.+)\.json$/) || [])[1]).filter((k) => k && HOLIDAY.test(k));
 export const MARK = '-pt-';
-export const SUFFIX_RE = /^(?:universal-[a-z0-9-]+|valentine|store)-pt-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const SUFFIX_RE = /^[a-z0-9][a-z0-9_-]{0,59}-pt-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const slug = (s, max = 40) => String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, max).replace(/-+$/, '') || 'product';
 export const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // Shopify settings can hold Liquid code. Page text never should, so the braces are taken out.
@@ -182,7 +185,17 @@ export const stripHeader = (s) => String(s).replace(/^\s*\/\*[\s\S]*?\*\//, '');
 export const shopImage = (name) => (name ? `shopify://shop_images/${name}` : '');
 
 /** Your template in, a full copy out for one product. Everything on it stays. Only the product's own parts are filled in. */
-export function buildTemplate(base, opts) { return opts.look === 'store' ? buildAny(base, opts) : buildPresela(base, opts); }
+/** Can the full copy be used? Templates without your Universal Pro parts get their own page plus simple sections under it. */
+const isPresela = (t) => { const info = Object.values(t.sections?.main?.blocks || {}).find((b) => b.type === '_product-details'); return !!info && ['buy-buttons'].every((k) => Object.values(info.blocks || {}).some((b) => b.type === k)); };
+export function buildTemplate(base, opts) {
+  if (opts.look === 'store') return buildAny(base, opts); if (Object.hasOwn(LOOKS, opts.look) || HOLIDAY.test(opts.look)) return buildPresela(base, opts);
+  if (isPresela(base)) try { return buildPresela(base, opts); } catch { /* missing a part, so use the simple way */ } return buildAny(base, opts);
+}
+/** Tries a template before it is added. Says 'full', 'simple', or throws. */
+export function tryLook(base, look, settings) {
+  const page = { title: 'Test', hook: 'Test', benefits: [], description: 'Test', bullets: [], sections: [1, 2, 3].map(() => ({ heading: 'Test', body: 'Test', asset_id: 'a' })), faqs: [{ q: 'Test', a: 'Test' }], compare: { heading: 'Test', theirs: 'Test', rows: [] } };
+  const t = buildTemplate(base, { look, page, settings, reviews: [], images: { a: 'a.jpg' }, options: { color: 'blue', off: [], reviews: 'slots' }, samples: [] }); return t.sections.pt_faq || t.sections.pt_promise ? 'simple' : 'full';
+}
 
 const block = (html) => ({ type: 'custom-liquid', settings: { custom_liquid: html } });
 /** Any theme. Uses the "Custom liquid" section, which Shopify's own themes all have. */

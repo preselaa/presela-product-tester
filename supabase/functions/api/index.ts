@@ -1,14 +1,15 @@
 // Presela Product Tester engine. Every request must come from the signed-in owner.
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { ask, keyCheck, HAIKU, SONNET, PROMPTS, obj, list, str, bool, int, maybe } from './claude.js';
-import { parseAdLibrary, kindOf, packOld, suggestPrices, parseKalodata, fromKalodataApi } from './calc.js';
-import { ICONS, LOOKS, MARK, optionsFor, emptySpots, hasOldSamples, typedReviews, fileFor, lookFor, holidayKeys, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
+import { adCopy, parseAdLibrary, kindOf, packOld, suggestPrices, parseKalodata, fromKalodataApi } from './calc.js';
+import { ICONS, LOOKS, MARK, optionsFor, emptySpots, hasOldSamples, typedReviews, fileFor, lookFor, holidayKeys, templateKeys, tryLook, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
 import { isOn, passMark, POINTS, totalScore } from './rules.js';
 import { isSample, samplesOf, samplesOn } from './samples.js';
 import { domainOf, get, readPage, safeUrl, tidyList, tidyVideos } from './read.js';
 import * as gh from './github.js';
 import { kalodata, nextStep } from './calls.js';
 import * as shop from './shopify.js';
+import { reviewGuide } from './research.js';
 
 const URL_ = Deno.env.get('SUPABASE_URL')!, SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, ANON = Deno.env.get('SUPABASE_ANON_KEY')!;
 const db = createClient(URL_, SERVICE, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -198,6 +199,13 @@ async function polishPage(product_id: string, step: Step) {
   await writePage(product_id, step, `An editor scored this page ${now.total} out of 100. Fix these weak spots. Make them hit much harder, using only the FACTS. Leave the strong parts alone.${worse ? ' The last rewrite did not score higher, so try a bolder way.' : ''}\n${now.weak.map((x: any, i: number) => `${i + 1}. ${x.where}: "${x.words}" ${x.fix}`).join('\n')}`, { round: round + 1, best });
 }
 
+// The 8 buying reasons for the review spots. again: start over. Otherwise it only checks which ones the real reviews answer.
+async function studyBuyers(product_id: string, again = false) {
+  const c = await context(product_id), old = again ? null : c.product.review_guide?.spots ? c.product.review_guide : null;
+  const sources: any[] = must(await db.from('sources').select('raw_text').eq('product_id', product_id).eq('kind', 'competitor').eq('status', 'done')), ads: any[] = must(await db.from('ads').select('hook,offer,days_running').eq('product_id', product_id).order('days_running', { ascending: false }).limit(15));
+  const g = await reviewGuide(db, { p: c.product, settings: c.settings, sources, ads, reviews: c.reviews, old }); must(await db.from('products').update({ review_guide: g }).eq('id', product_id).select('id'));
+}
+
 async function pickUpsells(product_id: string, step: Step) {
   await step('Looking through your store', 30); const p: any = must(await db.from('products').select('*').eq('id', product_id).single());
   const all = (await shop.gql(shop.Q.catalog)).products.nodes.map((x: any) => ({ id: x.id, title: x.title, handle: x.handle, price: Number(x.priceRangeV2.minVariantPrice.amount), image: x.featuredMedia?.preview?.image?.url || null })).filter((x: any) => x.price > 0 && x.id !== p.shopify_product_id && !/shipping protection|membership|\btest\b/i.test(x.title));
@@ -311,6 +319,7 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     if (!p.page) return startJob(p.id, 'write', (step) => writePage(p.id, step), then);
     if (isOn(settings, 'b_score') && !p.page.score?.done && !(p.page.score?.fails >= 2)) return startJob(p.id, 'polish', (step) => polishPage(p.id, step), async (ok, why) => { if (ok) return go(); console.error('polish', why); const { data } = await db.from('products').select('page').eq('id', p.id).single(); const s = data?.page?.score || {}; await db.from('products').update({ page: { ...data?.page, score: { ...s, fails: (s.fails || 0) + 1, ...(s.fails ? { done: true, failed: why } : {}) } } }).eq('id', p.id); await go(); });
     if (!p.upsells && Deno.env.get('SHOPIFY_CLIENT_ID') && Deno.env.get('SHOPIFY_CLIENT_SECRET')) return startJob(p.id, 'upsells', (step) => pickUpsells(p.id, step), async () => { await db.from('products').update({ upsells: [] }).eq('id', p.id).is('upsells', null); await go(); });
+    if (!p.review_guide && optionsFor(settings, p).reviews === 'slots') return startJob(p.id, 'guide', () => studyBuyers(p.id), async (ok, why) => { if (!ok) await db.from('products').update({ review_guide: { failed: why } }).eq('id', p.id); await go(); });
     if (p.auto_draft && !p.shopify_product_id) {
       const page = await verify(p, p.page), stops = checkPage(page, { product: p, assets, settings, permissions }).filter((x: any) => x.level === 'stop'); if (stops.length) return stop(`Your page is ready, but fix this before the draft. ${stops[0].where}: ${stops[0].msg}`);
       return startJob(p.id, 'draft', (step) => makeDraft(p.id, step), async (ok, why) => { await stop(ok ? 'Your draft is ready in Shopify. Look it over, then approve it.' : why || 'The draft did not finish.'); });
@@ -338,6 +347,16 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     const r = await ask(db, { product: isId(product_id) ? product_id : null, purpose: 'Split reviews', model: HAIKU, system: PROMPTS.reviews, maxTokens: 12000, schema: obj({ reviews: list(obj({ name: str, date: str, rating: int, body: str })) }), content: `<page>\n${t.replace(/<\/?page>/gi, '')}\n</page>` });
     const hay = squash(t), good = r.reviews.filter((x: any) => { const q = squash(x.body); return q.length > 2 && hay.includes(q) && (!x.name || hay.includes(squash(x.name))); }).slice(0, 40); // word for word, or it is thrown out
     if (!good.length) throw new Say('No reviews found in that text.'); return { reviews: good.map((x: any) => ({ name: x.name.slice(0, 60), date: x.date.slice(0, 40), rating: x.rating >= 1 && x.rating <= 5 ? x.rating : 0, body: x.body.slice(0, 1200) })) };
+  },
+
+  async review_guide({ product_id, again }) { if (!isId(product_id)) throw new Say('Pick a product first.'); return startJob(product_id, 'guide', async (step) => { await step(again ? 'Studying who buys this and why' : 'Matching your real reviews', 40); await studyBuyers(product_id, again === true); }); },
+
+  // Every page template in the live theme, so more can be added to the Page style list.
+  async templates() { return { templates: templateKeys(await shop.templateNames()).map((key) => ({ key, name: lookFor(key)!.name })) }; },
+  async add_look({ key }) {
+    const look = lookFor(key); if (!look?.base) throw new Say('Pick a template first.'); const set: any = must(await db.from('settings').select('*').single()), file = fileFor(look.base), raw = (await shop.themeFiles([file]))[file]; if (!raw) throw new Say('That template is not in your live theme.');
+    let kind = ''; try { kind = tryLook(JSON.parse(stripHeader(raw)), key, set); } catch (e) { console.error('look', key, e); throw new Say('The tool can\'t copy that template. Pick another one.'); }
+    const extra_looks = [...set.extra_looks.filter((x: any) => x.key !== key), { key, name: look.name, kind }].slice(-40); must(await db.from('settings').update({ extra_looks }).eq('id', 1).select('id')); return { extra_looks, kind };
   },
 
   async find_upsells({ product_id }) { if (!isId(product_id)) throw new Say('Pick a product first.'); return startJob(product_id, 'upsells', (step) => pickUpsells(product_id, step)); },
@@ -442,8 +461,8 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
       const ads = d.ads.sort((a, b) => (b.days_running || 0) - (a.days_running || 0)).slice(0, 60), rows: any[] = [];
       for (let i = 0; i < ads.length; i += 20) { const part = ads.slice(i, i + 20); await step(`Reading ads ${i + 1} to ${i + part.length} of ${ads.length}`, 10 + Math.round(80 * i / ads.length));
         const r = await ask(db, { product: product_id, purpose: 'Read ads', model: HAIKU, system: PROMPTS.ads, maxTokens: 4000, schema: obj({ ads: list(obj({ number: int, advertiser: str, hook: str, offer: str, price: str, relevant: bool })) }), content: `Product: ${p.name}\n\n` + part.map((a, k) => `Ad ${k + 1}:\n<page>${a.body.replace(/<\/?page>/gi, '')}</page>`).join('\n\n') });
-        for (const x of r.ads) { const a = part[x.number - 1]; if (a && x.relevant) rows.push({ product_id, library_id: a.library_id, started_on: a.started_on, days_running: a.days_running, advertiser: (x.advertiser || 'Unknown').slice(0, 120), hook: x.hook.slice(0, 200), offer: x.offer.slice(0, 200), price: x.price.slice(0, 60), ad_url: `https://www.facebook.com/ads/library/?id=${a.library_id}`, how: how === 'helper' ? 'helper' : 'paste' }); } }
-      const old = new Set((must(await db.from('ads').select('library_id').eq('product_id', product_id)) as any[]).map((x) => x.library_id)), add = rows.filter((r) => !old.has(r.library_id)); if (add.length) must(await db.from('ads').insert(add).select('id'));
+        for (const x of r.ads) { const a = part[x.number - 1]; if (a && x.relevant) rows.push({ product_id, library_id: a.library_id, started_on: a.started_on, days_running: a.days_running, copies: a.copies, words: adCopy(a.body), advertiser: (x.advertiser || 'Unknown').slice(0, 120), hook: x.hook.slice(0, 200), offer: x.offer.slice(0, 200), price: x.price.slice(0, 60), ad_url: `https://www.facebook.com/ads/library/?id=${a.library_id}`, how: how === 'helper' ? 'helper' : 'paste' }); } }
+      if (rows.length) { const { error } = await db.from('ads').delete().eq('product_id', product_id).in('library_id', rows.map((r) => r.library_id)); if (error) throw new Error('Could not save the ads. Try again.'); must(await db.from('ads').insert(rows).select('id')); } // a second read refreshes the numbers
       const all: any[] = must(await db.from('ads').select('days_running').eq('product_id', product_id)); const longest = Math.max(0, ...all.map((a) => a.days_running || 0));
       must(await db.from('products').update({ ...(all.length ? { longest_ad_days: longest } : {}), ...(d.total !== null ? { active_ads: d.total } : {}) }).eq('id', product_id).select('id'));
     });
