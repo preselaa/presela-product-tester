@@ -5,6 +5,7 @@ import { parseAdLibrary, kindOf, suggestPrices, parseKalodata, fromKalodataApi }
 import { LOOKS, MARK, fileFor, lookFor, holidayKeys, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
 import { domainOf, get, readPage, safeUrl, tidyList, tidyVideos } from './read.js';
 import * as gh from './github.js';
+import { kalodata, nextStep } from './calls.js';
 import * as shop from './shopify.js';
 
 const URL_ = Deno.env.get('SUPABASE_URL')!, SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, ANON = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -109,14 +110,13 @@ async function readSource(source: any, x: any, step: Step) {
 }
 
 async function readKalodata(source: any, x: any, step: Step) {
-  await step('Reading Kalodata', 30); let d: any = null; const key = Deno.env.get('KALODATA_API_KEY');
+  await step('Reading Kalodata', 30); let d: any = null; const key = !!Deno.env.get('KALODATA_API_KEY');
   if (x.text) { d = parseKalodata(x.text, x.title); if (!d) throw new Error('No sales numbers found. Open one product on Kalodata, wait for it to load, then click Grab.'); }
   else {
     const pid = new URL(source.url).searchParams.get('id'); if (!pid || !/^\d{6,}$/.test(pid)) throw new Error('That is not a Kalodata product link. Open one product and copy that link.');
     if (!key) { await db.from('sources').update({ status: 'blocked', message: 'Kalodata needs your login. Open the page and click Grab, or add a Kalodata key in Setup.' }).eq('id', source.id); return; }
-    const r = await fetch('https://www.kalodata.com/openapi/v1/tiktok/product/detail', { method: 'POST', headers: { 'secret-key': key, 'content-type': 'application/json;charset=UTF-8' }, body: JSON.stringify({ region: 'US', language: 'en-US', currency: 'USD', date_range: 'last30Day', product_id: pid, need_image: 0 }), signal: AbortSignal.timeout(30000) });
-    const j = await r.json().catch(() => ({})); d = j.success ? fromKalodataApi(j.data) : null;
-    if (!d) { console.error('kalodata', r.status, j.code, j.message); throw new Error(['2021', '2022'].includes(String(j.code)) ? 'Your Kalodata plan does not include API use for the US. Use the Grab button.' : 'Kalodata did not send the numbers. Use the Grab button.'); }
+    const j: any = await kalodata(pid); d = j.success ? fromKalodataApi(j.data) : null;
+    if (!d) { console.error('kalodata', j.code, j.message); throw new Error(['2021', '2022'].includes(String(j.code)) ? 'Your Kalodata plan does not include API use for the US. Use the Grab button.' : 'Kalodata did not send the numbers. Use the Grab button.'); }
   }
   must(await db.from('products').update({ tiktok: { ...d, url: source.url, read_at: new Date().toISOString() } }).eq('id', source.product_id).select('id'));
   const p: any = must(await db.from('products').select('name,name_auto,status').eq('id', source.product_id).single());
@@ -202,7 +202,7 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     const stop = async (note: string) => { await db.from('products').update({ auto: false, auto_note: note }).eq('id', p.id); return { done: true }; };
     if (p.auto_steps >= 20) return stop('Autopilot stopped after too many tries.');
     await db.from('products').update({ auto_steps: p.auto_steps + 1 }).eq('id', p.id);
-    const go = async () => { const r = await fetch(`${URL_}/functions/v1/api`, { method: 'POST', headers: { 'content-type': 'application/json', apikey: ANON, authorization: `Bearer ${jwt}` }, body: JSON.stringify({ action: 'auto_next', product_id: p.id }), signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error('next step ' + r.status); };
+    const go = () => nextStep(jwt, p.id);
     const then = async (ok: boolean, why?: string) => ok ? go() : stop(why || 'Autopilot stopped.');
     const src: any[] = must(await db.from('sources').select('*').eq('product_id', p.id).order('created_at'));
     const next = src.find((s) => s.status === 'queued' && s.kind === 'supplier') || src.find((s) => s.status === 'queued');
