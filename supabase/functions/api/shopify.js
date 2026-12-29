@@ -31,6 +31,7 @@ export const Q = {
   state: `query($id:ID!){ product(id:$id){ id status handle templateSuffix resourcePublicationsV2(first:30, onlyPublished:false){ nodes{ isPublished publication{ id } } } } }`,
   publish: `mutation($id:ID!,$input:[PublicationInput!]!){ publishablePublish(id:$id,input:$input){ userErrors{ field message } } }`,
   unpublish: `mutation($id:ID!,$input:[PublicationInput!]!){ publishableUnpublish(id:$id,input:$input){ userErrors{ field message } } }`,
+  catalog: `{ products(first:100, query:"status:active", sortKey:UPDATED_AT, reverse:true){ nodes{ id title handle featuredMedia{ preview{ image{ url } } } priceRangeV2{ minVariantPrice{ amount } } } } }`,
   status: `mutation($product:ProductUpdateInput!){ productUpdate(product:$product){ product{ id status } userErrors{ field message } } }`,
 };
 export async function themeFiles(names) {

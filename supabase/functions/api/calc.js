@@ -56,3 +56,43 @@ export function parseAdLibrary(text, today = new Date()) {
   const seen = new Set();
   return { total, ads: ads.filter((a) => !seen.has(a.library_id) && seen.add(a.library_id)) };
 }
+
+// What kind of link is this? You can always change it on screen.
+export function kindOf(url) {
+  let h; try { h = new URL(/^https?:/i.test(url) ? url : 'https://' + url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return null; }
+  if (!h.includes('.')) return null;
+  if (/(^|\.)kalodata\.com$/.test(h)) return 'kalodata';
+  return /(^|\.)(aliexpress\.(com|us)|temu\.com|alibaba\.com|1688\.com|cjdropshipping\.com|dhgate\.com|banggood\.com|made-in-china\.com|zendrop\.com|spocket\.co|doba\.com|wiio\.io)$/.test(h) ? 'supplier' : 'competitor';
+}
+export const findLinks = (text) => [...new Set((String(text || '').match(/https?:\/\/[^\s<>"']+/gi) || []).map((u) => u.replace(/[),.;]+$/, '')))].slice(0, 8);
+
+export const to95 = (v) => Math.max(4.95, round2(Math.round(v - 0.95) + 0.95));
+// Starting prices: Buy 1 leaves room for about a $13 ad cost, unless a competitor is already cheaper.
+export function suggestPrices(p, s, rival) {
+  const c1 = landedCost(p); if (c1 === null) return null;
+  const extra = Number(s.shipping_income) + Number(s.protection_price) * Number(s.protection_rate), keep = 1 - Number(s.card_fee_pct) / 100;
+  const need = (cost, left) => (cost + left + Number(s.card_fee_fixed)) / keep - extra;
+  const up = (v) => { let x = to95(v); while (x < v - 0.3) x = round2(x + 1); return x; };
+  let one = Math.max(9.95, up(need(c1, 13)));
+  if (n(rival) !== null && rival > need(c1, 5) && rival < one) one = to95(rival - 0.5);
+  const gain = (price, qty) => order(price, costFor(p, qty), s).breakevenCpa;
+  let two = to95(one * 1.75), three = to95(one * 2.4);
+  while (gain(two, 2) < gain(one, 1) + 2 && two < one * 2 - 1) two = round2(two + 1);
+  while (gain(three, 3) < gain(two, 2) + 2 && three < one * 3 - 1) three = round2(three + 1);
+  return { price_1: one, price_2: two, price_3: three };
+}
+
+const big = (s) => { const m = String(s || '').replace(/[$,\s]/g, '').match(/^(-?[\d.]+)([kmb])?%?$/i); return m ? round2(Number(m[1]) * ({ k: 1e3, m: 1e6, b: 1e9 }[(m[2] || '').toLowerCase()] || 1)) : null; };
+// Reads the labels on a Kalodata product page. Nothing is guessed: no label, no number.
+export function parseKalodata(text, title = '') {
+  const L = String(text || '').split('\n').map((x) => x.trim()).filter(Boolean), after = (re, ok) => { for (let i = 0; i < L.length; i++) if (re.test(L[i])) for (let k = 1; k <= 2; k++) if (ok.test(L[i + k] || '')) return L[i + k]; return null; };
+  const usd = /^\$[\d.,]+[kmb]?$/i, num = /^[\d.,]+[kmb]?$/i;
+  const d = { name: String(title).replace(/\s+[A-Z]{2} TikTok Data.*$/, '').trim() || null, period: (L.find((x) => /^Last \d+ Days?/i.test(x)) || '').replace(/\s*\(.*$/, '') || null,
+    revenue: big(after(/^Revenue$/i, usd)), sold: big(after(/^Items? Sold$/i, num)), price: big(after(/^(Avg\. Unit Price|Price:?)$/i, usd)), rating: big(after(/^Rating:?$/i, /^\d(\.\d)?$/)) ?? (Number((L.find((x) => /^\d\.\d \/ 5$/.test(x)) || '').split(' ')[0]) || null),
+    video_revenue: big(after(/^Video Revenue$/i, usd)), first_seen: (String(text).match(/earliest date recorded:\s*(\d\d\/\d\d\/\d{4})/i) || [])[1] || null };
+  return d.revenue === null && d.sold === null ? null : d;
+}
+export function fromKalodataApi(d) {
+  if (!d || (d.revenue == null && d.sales_volumn == null)) return null;
+  return { name: d.product_name || null, period: 'Last 30 Days', revenue: n(d.revenue), sold: n(d.sales_volumn), price: n(d.unit_price) ?? n(d.min_price), rating: null, video_revenue: n(d.video_revenue), creators: n(d.creator_number), videos: n(d.video_number), first_seen: d.launch_date || null, trend: Array.isArray(d.revenue_trend) ? d.revenue_trend.map(Number).filter((x) => !isNaN(x)).slice(-60) : null };
+}
