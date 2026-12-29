@@ -2,7 +2,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { ask, HAIKU, SONNET, PROMPTS, obj, list, str, bool, int, maybe } from './claude.js';
 import { parseAdLibrary } from './calc.js';
-import { PREFIX, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
+import { LOOKS, MARK, lookFor, holidayKeys, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
 import { domainOf, get, readPage, safeUrl, tidyList, tidyVideos } from './read.js';
 import * as gh from './github.js';
 import * as shop from './shopify.js';
@@ -92,7 +92,8 @@ const actions: Record<string, (b: any) => Promise<any>> = {
       const d = await shop.gql(shop.Q.scopes); const have = d.currentAppInstallation.accessScopes.map((s: any) => s.handle);
       const need = ['write_products', 'write_files', 'read_themes', 'read_publications', 'write_publications'].filter((s) => !have.includes(s) && !(s.startsWith('read_') && have.includes(s.replace('read_', 'write_'))));
       out.shopify = need.length ? 'needs: ' + need.join(', ') : 'ok';
-      if (!need.length) out.theme = (await shop.themeFiles(['snippets/presela-purchase.liquid']))['snippets/presela-purchase.liquid']?.includes(PREFIX) ? 'ok' : 'missing';
+      if (!need.length) out.theme = (await shop.themeFiles(['snippets/presela-purchase.liquid']))['snippets/presela-purchase.liquid']?.includes(MARK) ? 'ok' : 'missing';
+      if (!need.length) out.looks = [...Object.entries(LOOKS).map(([key, l]) => ({ key, name: l.name })), ...holidayKeys(await shop.templateNames()).map((key) => ({ key, name: lookFor(key)!.name }))];
     } catch (e) { out.shopify = (e as Error).message; }
     if (has('GITHUB_THEME_TOKEN')) out.github = await gh.repoOk().catch(() => false) ? 'ok' : 'This key cannot save to presela-theme.';
     return out;
@@ -157,8 +158,8 @@ const actions: Record<string, (b: any) => Promise<any>> = {
       const r = await ask(db, { product: product_id, purpose: 'Write page', model: SONNET, system: PROMPTS.write, maxTokens: 6000,
         schema: obj({ title: str, unit: str, units: str, description: str, sections: list(obj({ heading: str, body: str, photo_number: int })), faqs: list(obj({ q: str, a: str })), seo_title: str, seo_description: str }),
         content: `Working name: ${c.product.name}\n\nFACTS (the only things you may claim):\n<page>${factText(c.product)}</page>\n\nIDEAS (buyer problems competitors talk about):\n<page>${probs.join('\n') || 'none'}</page>\n\nPHOTOS:\n${pics.map((p, i) => `${i + 1}. ${p.shows || p.alt || 'product photo'}`).join('\n')}` });
-      let page: any = { title: r.title, unit: r.unit, units: r.units, description: r.description, seo_title: r.seo_title, seo_description: r.seo_description, options: c.product.page?.options || {}, accepted: [],
-        sections: r.sections.slice(0, 3).map((s: any, i: number) => ({ heading: s.heading, body: s.body, asset_id: (pics[s.photo_number - 1] || pics[i % pics.length]).id })), faqs: r.faqs.slice(0, 5) };
+      let page: any = { title: r.title, unit: r.unit, units: r.units, description: r.description, seo_title: r.seo_title, seo_description: r.seo_description, accepted: [],
+        sections: r.sections.slice(0, 3).map((s: any, i: number) => ({ heading: s.heading, body: s.body, asset_id: (pics[s.photo_number - 1] || pics[i % pics.length]).id })), faqs: r.faqs.slice(0, 4) };
       await step('Checking every claim against the supplier listing', 70);
       page = await verify(c.product, page);
       must(await db.from('products').update({ page, page_checks: checkPage(page, c), status: ['draft', 'live'].includes(c.product.status) ? c.product.status : 'building' }).eq('id', product_id).select('id'));
@@ -182,11 +183,12 @@ const actions: Record<string, (b: any) => Promise<any>> = {
       if (stops.length) throw new Error(`${stops.length} thing${stops.length > 1 ? 's' : ''} to fix first: ${stops[0].where}: ${stops[0].msg}`);
       const live = p.status === 'live', picked = c.assets.filter((a) => a.selected), handle = p.shopify_handle || slug(page.title);
 
-      await step('Reading your universal-pro page', 10);
-      const tf = await shop.themeFiles(['templates/product.universal-pro.json', 'snippets/presela-purchase.liquid']);
-      if (!tf['templates/product.universal-pro.json']) throw new Error('Could not find universal-pro in your live theme.');
-      if (!tf['snippets/presela-purchase.liquid']?.includes(PREFIX)) throw new Error('The one-time theme update is not live yet. See Settings.');
-      const suffix = p.template_suffix || `${PREFIX}${slug(page.title, 28)}-${p.id.slice(0, 4)}`;
+      const look = lookFor(p.template_base); if (!look) throw new Error('Pick a page style first.');
+      await step(`Copying your ${look.name} page`, 10); const baseFile = `templates/product.${look.base}.json`;
+      const tf = await shop.themeFiles([baseFile, 'snippets/presela-purchase.liquid']);
+      if (!tf[baseFile]) throw new Error(`Could not find ${look.base} in your live theme.`);
+      if (!tf['snippets/presela-purchase.liquid']?.includes(MARK)) throw new Error('The one-time theme update is not live yet. See Settings.');
+      const suffix = p.template_suffix || `${p.template_base}${MARK}${slug(page.title, 28)}-${p.id.slice(0, 4)}`;
       if (!p.shopify_product_id) { const d = await shop.gql(shop.Q.byHandle, { q: `handle:${handle}` }); if (d.products.nodes.some((x: any) => x.handle === handle)) throw new Error(`You already have a product called "${page.title}". Change the title a little.`); }
       const old = await gh.readTemplate(suffix); if (old && !p.template_suffix) throw new Error('A page file with this name already exists. Change the title a little.');
 
@@ -207,7 +209,7 @@ const actions: Record<string, (b: any) => Promise<any>> = {
       const images: Record<string, string> = {}; for (const a of picked) { const url = nodes.find((x) => x.id === a.shopify_file_id)?.image?.url; if (url) { images[a.id] = decodeURIComponent(new URL(url).pathname.split('/').pop()!); must(await db.from('assets').update({ shopify_url: url, shopify_name: images[a.id] }).eq('id', a.id).select('id')); } }
 
       await step("Making this product's own page", 70);
-      const base = JSON.parse(stripHeader(tf['templates/product.universal-pro.json'])); let keepCount: string | undefined;
+      const base = JSON.parse(stripHeader(tf[baseFile])); let keepCount: string | undefined;
       if (old) try { const o = JSON.parse(stripHeader(old.text)).sections.main.blocks['product-details'].blocks; keepCount = (Object.values(o) as any[]).find((x) => x.type === 'presela-hourly-purchases')?.settings.count; } catch { /* start at 0 */ }
       const text = JSON.stringify(buildTemplate(base, { page, settings: c.settings, reviews: c.reviews, images, keepCount }), null, 2);
       must(await db.from('products').update({ template_suffix: suffix }).eq('id', p.id).select('id'));
@@ -217,7 +219,7 @@ const actions: Record<string, (b: any) => Promise<any>> = {
       if (!there) throw new Error('GitHub saved the page, but Shopify has not picked it up yet. Try again in a minute.');
 
       await step(live ? 'Updating the product' : 'Making the draft product', 88);
-      const input = productInput({ product: p, page, handle, suffix, live, files: picked.map((a) => ({ id: a.shopify_file_id })) });
+      const input = productInput({ product: p, page, handle, suffix, live, tags: look.tags, files: picked.map((a) => ({ id: a.shopify_file_id })) });
       const made = (await shop.gql(shop.Q.productSet, { input, identifier: p.shopify_product_id ? { id: p.shopify_product_id } : null })).productSet.product;
       must(await db.from('products').update({ shopify_product_id: made.id, shopify_handle: made.handle, theme_commit: commit, status: live ? 'live' : 'draft', checklist: { ...p.checklist, product_page: true }, photo_url: Object.keys(images).length ? nodes.find((x) => x.image)?.image.url : p.photo_url }).eq('id', p.id).select('id'));
     });
@@ -272,6 +274,8 @@ const actions: Record<string, (b: any) => Promise<any>> = {
   },
 };
 
+// Yes or no only. Never the keys themselves.
+console.log('setup', JSON.stringify(Object.fromEntries(['ANTHROPIC_API_KEY', 'SHOPIFY_CLIENT_ID', 'SHOPIFY_CLIENT_SECRET', 'GITHUB_THEME_TOKEN'].map((k) => [k, !!Deno.env.get(k)]))));
 Deno.serve(async (req) => {
   const h = cors(req); if (req.method === 'OPTIONS') return new Response('ok', { headers: h });
   const send = (d: unknown, status = 200) => new Response(JSON.stringify(d), { status, headers: { ...h, 'content-type': 'application/json' } });

@@ -27,7 +27,7 @@ const SKIP = /review|loox|judge\.?me|yotpo|stamped|okendo|ugc|customer|feedback|
 export function tidyImage(u, base) {
   let s = ent(String(u || '').trim()); if (!s || s.startsWith('data:')) return null;
   try { s = new URL(s, base).href; } catch { return null; }
-  if (!/^https?:/.test(s) || SKIP.test(s)) return null;
+  if (!/^https?:/.test(s) || SKIP.test(s) || /\/\d{1,3}x\d{1,3}\.(?:png|jpe?g|webp)|-\d{1,3}-\d{1,3}\.png/i.test(s)) return null; // small icons too
   s = s.replace(/^http:/, 'https:').replace(/(\.(?:jpe?g|png|webp))_[^/?]*$/i, '$1'); // AliExpress size tails
   if (/cdn\.shopify\.com|\/cdn\/shop\//.test(s)) { const x = new URL(s); x.searchParams.delete('width'); x.searchParams.delete('height'); x.searchParams.delete('crop'); s = x.href.replace(/_(?:\d+x\d*|\d*x\d+|small|medium|large|grande|compact)(?=\.(?:jpe?g|png|webp))/i, ''); }
   return s;

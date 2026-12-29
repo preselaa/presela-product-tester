@@ -20,6 +20,7 @@ export async function gql(query, variables = {}) {
 export const Q = {
   scopes: `{ currentAppInstallation { accessScopes { handle } } shop { name } }`,
   theme: `query($files:[String!]!){ themes(first:1, roles:[MAIN]){ nodes{ id name files(filenames:$files, first:10){ nodes{ filename body{ ... on OnlineStoreThemeFileBodyText { content } ... on OnlineStoreThemeFileBodyBase64 { contentBase64 } } } } } } }`,
+  names: `{ themes(first:1, roles:[MAIN]){ nodes{ files(filenames:["templates/product.universal-*"], first:100){ nodes{ filename } } } } }`,
   fileCreate: `mutation($files:[FileCreateInput!]!){ fileCreate(files:$files){ files{ id } userErrors{ field message } } }`,
   files: `query($ids:[ID!]!){ nodes(ids:$ids){ ... on MediaImage{ id fileStatus image{ url } } ... on Video{ id fileStatus } } }`,
   staged: `mutation($input:[StagedUploadInput!]!){ stagedUploadsCreate(input:$input){ stagedTargets{ url resourceUrl parameters{ name value } } userErrors{ field message } } }`,
@@ -35,6 +36,9 @@ export async function themeFiles(names) {
   const d = await gql(Q.theme, { files: names }); const t = d.themes.nodes[0]; const out = {};
   for (const f of t?.files?.nodes || []) out[f.filename] = f.body?.content ?? (f.body?.contentBase64 ? new TextDecoder().decode(Uint8Array.from(atob(f.body.contentBase64), (c) => c.charCodeAt(0))) : null);
   return out;
+}
+export async function templateNames() {
+  const d = await gql(Q.names); return (d.themes.nodes[0]?.files?.nodes || []).map((f) => f.filename);
 }
 export async function waitFiles(ids, onStep, tries = 40) {
   for (let i = 0; i < tries; i++) {

@@ -1,7 +1,13 @@
 // Page rules, page checks, and the builder that turns universal-pro into a product's own template.
 import { ends95, n } from './calc.js';
-export const PREFIX = 'universal-pro-t-';
-export const SUFFIX_RE = /^universal-pro-t-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+// Looks you can start from. The original templates are only ever read, never changed.
+export const LOOKS = { 'universal-pro': { name: 'Universal Pro', base: 'universal-pro', tags: [] }, valentine: { name: "Valentine's", base: 'valentine-hug', tags: ['valentines'] } };
+// Any holiday template you add later with one of these names shows up in the picker by itself.
+const HOLIDAY = /^universal-(christmas|halloween|easter|mothers-day|fathers-day|july-4th|thanksgiving|black-friday|new-year|spring|summer|fall|winter|holiday)$/;
+export const lookFor = (key) => (Object.hasOwn(LOOKS, key) ? LOOKS[key] : HOLIDAY.test(key) ? { name: key.replace('universal-', '').replace(/-/g, ' ').replace(/\b[a-z]/g, (c) => c.toUpperCase()), base: key, tags: [] } : null);
+export const holidayKeys = (files) => files.map((f) => (f.match(/^templates\/product\.(.+)\.json$/) || [])[1]).filter((k) => k && HOLIDAY.test(k));
+export const MARK = '-pt-';
+export const SUFFIX_RE = /^(?:universal-[a-z0-9-]+|valentine)-pt-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const slug = (s, max = 40) => String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, max).replace(/-+$/, '') || 'product';
 export const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // Shopify settings can hold Liquid code. Page text never should, so the braces are taken out.
@@ -9,11 +15,8 @@ const clean = (s) => String(s ?? '').replace(/\{[{%]|[%}]\}/g, '').trim();
 export const paras = (s) => clean(s).split(/\n+/).filter((x) => x.trim()).map((x) => `<p>${esc(x.trim())}</p>`).join('');
 export const days = (s) => (s.delivery_min === s.delivery_max ? `${s.delivery_max}` : `${s.delivery_min}–${s.delivery_max}`);
 
-// The delivery, tracking and refund answers are written here, never by AI, so they always match.
-export const fixedFaqs = (s) => [
-  { q: 'When will I get it?', a: `We ship within ${s.ship_hours} hours. It takes ${days(s)} days to reach you. We email you a tracking link.` },
-  { q: "What if I don't like it?", a: 'You have 30 days to send it back. Email us and we will help you with your return and refund.' },
-];
+// These questions always come from your template, so they are the same on every page.
+export const STORE_FAQ = /arrive|when will|how fast|ship|deliver|track|return|refund|money.?back|right for me|doesn't love|don't like/i;
 
 export function grade(text) {
   const t = String(text || '').replace(/[^\w\s.!?'-]/g, ' ');
@@ -43,8 +46,8 @@ export function checkPage(page, { product, assets, settings, permissions }) {
   if (!page.description?.trim()) stop('Description', 'Add a description.');
   const secs = page.sections || [], faqs = page.faqs || [];
   if (secs.length < 1) stop('Picture sections', 'Add at least one.');
-  if (faqs.length > 5) stop('Questions', 'Too many. Delivery and refund questions are added for you, so keep yours to 5.');
-  if (faqs.length < 3) warn('Questions', 'Add a few more so there are 5 to 7 in total.');
+  if (faqs.length > 4) stop('Questions', 'Too many. Your template adds shipping, tracking and refund questions, so keep yours to 4.');
+  if (faqs.length < 3) warn('Questions', 'Add a few more so there are 6 to 7 in total.');
   const chosen = (assets || []).filter((a) => a.selected), pics = chosen.filter((a) => a.kind === 'image');
   if (!pics.length) stop('Photos', 'Pick at least one photo.');
   if (chosen.filter((a) => a.kind === 'video').length > 1) stop('Videos', 'Only one video per page.');
@@ -61,8 +64,8 @@ export function checkPage(page, { product, assets, settings, permissions }) {
   const want = days(settings).replace('–', '-');
   for (const [where, text] of pageTexts(page)) {
     if (/https?:|www\.|<\s*a\b|\]\(/i.test(text)) stop(where, 'No links allowed here.');
-    if (FAKE.test(text)) stop(where, `"${text.match(FAKE)[0]}" looks like a made-up number. Remove it.`);
-    if (HYPE.test(text)) warn(where, `"${text.match(HYPE)[0]}" needs proof. Remove it unless it is true.`);
+    if (FAKE.test(text)) warn(where, `"${text.match(FAKE)[0]}": make sure this number is real.`);
+    if (HYPE.test(text)) warn(where, `"${text.match(HYPE)[0]}" needs to be true.`);
     if (SPEC.test(text)) warn(where, `"${text.match(SPEC)[0]}" may confuse people. Say it in plain words.`);
     for (const m of String(text).matchAll(/(\d+)\s*(?:-|–|to)\s*(\d+)\s*(?:business |working )?days/gi)) if (`${m[1]}-${m[2]}` !== want) stop(where, `Says ${m[1]}–${m[2]} days, but your delivery time is ${days(settings)} days.`);
     if (grade(text) > 7 && !/title|Search/i.test(where)) warn(where, `Reads at about grade ${Math.round(grade(text))}. Try shorter words.`);
@@ -75,46 +78,23 @@ export function checkPage(page, { product, assets, settings, permissions }) {
   }
   if (n(product.price_1) !== null && n(product.price_2) !== null && n(product.price_2) >= 2 * n(product.price_1) + 0.01) warn('Buy 2 price', 'Buying 2 saves nothing right now.');
   const flat = (x) => String(x).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), whole = flat(pageTexts(page).map(([, t]) => t).join(' '));
-  for (const u of page.unsupported || []) if (whole.includes(flat(u.text)) && !(page.accepted || []).includes(u.text)) stop('Claim', `"${u.text}" is not in the supplier listing. ${u.why || ''} Change it, or tap "It's true".`);
+  for (const u of page.unsupported || []) if (whole.includes(flat(u.text)) && !(page.accepted || []).includes(u.text)) warn('Claim', `"${u.text}" is not in the supplier listing. ${u.why || ''}`);
   const seen = new Set(); return out.filter((x) => { const k = x.where + x.msg; return !seen.has(k) && seen.add(k); });
 }
 
 export const stripHeader = (s) => String(s).replace(/^\s*\/\*[\s\S]*?\*\//, '');
 export const shopImage = (name) => (name ? `shopify://shop_images/${name}` : '');
 
-/** universal-pro in, a brand-new template out. The original object is never changed. */
+/** Your template in, a full copy out for one product. Everything on it stays. Only the product's own parts are filled in. */
 export function buildTemplate(base, { page, settings, reviews, images, keepCount }) {
-  const t = structuredClone(base), S = t.sections, range = days(settings), opt = page.options || {};
-  const need = (o, k, what) => { if (!o?.[k]) throw new Error(`universal-pro changed: "${what || k}" is missing. Ask Claude to update the tool.`); return o[k]; };
-  const main = need(S, 'main'), info = need(main.blocks, 'product-details'), B = info.blocks;
-  const byType = (type) => { const k = Object.keys(B).find((x) => B[x].type === type); if (!k) throw new Error(`universal-pro changed: block "${type}" is missing.`); return B[k]; };
-  const real = (reviews || []).filter((r) => r.is_real);
-
-  const quick = byType('presela-quick-reviews'); quick.settings.use_product_reviews = false;
-  for (const i of [1, 2, 3]) { const r = real[i - 1]; quick.settings[`name_${i}`] = clean(r?.name); quick.settings[`text_${i}`] = clean(r?.body).slice(0, 220); quick.settings[`date_${i}`] = clean(r?.review_date); quick.settings[`verified_${i}`] = false; }
-  // The short review cards always draw 5 stars, so only true 5-star reviews may go there.
-  if (real.slice(0, 3).some((r) => r.rating !== 5)) { const five = real.filter((r) => r.rating === 5); for (const i of [1, 2, 3]) { const r = five[i - 1]; quick.settings[`name_${i}`] = clean(r?.name); quick.settings[`text_${i}`] = clean(r?.body).slice(0, 220); quick.settings[`date_${i}`] = clean(r?.review_date); } }
-  quick.disabled = !quick.settings.text_1;
-
-  const headKey = Object.keys(B).find((k) => B[k].blocks?.presela_flash_sale); const head = need(B, headKey, 'title group').blocks;
-  head.presela_flash_sale.disabled = !opt.flash_sale;
-  if (head.presela_review_summary) head.presela_review_summary.disabled = !opt.trustpilot;
-
-  const stock = need(B, 'presela_stock_notice').settings;
-  stock.presela_notice_low = stock.presela_notice_available = opt.low_stock ? 'LOW STOCK - SELLING FAST' : 'IN STOCK - READY TO SHIP';
-  const buy = byType('buy-buttons').settings;
-  Object.assign(buy, { presela_bundle_choices: true, presela_subscription_choices: false, presela_delivery_estimate: true, presela_delivery_days: settings.delivery_max,
-    presela_label_1: 'Buy 1', presela_label_2: 'Buy 2', presela_label_3: 'Buy 3', presela_qty_1: 1, presela_qty_2: 2, presela_qty_3: 3,
-    presela_pitch_1: '', presela_pitch_2: '', presela_pitch_3: '', presela_unit_label: clean(page.unit) || 'unit', presela_units_label: clean(page.units) || 'units' });
-  const hourly = byType('presela-hourly-purchases').settings;
-  hourly.count = keepCount ?? '0'; hourly.dispatch_text = `Ships within ${settings.ship_hours} hours`;
-  if (B.presela_sellout_notice) B.presela_sellout_notice.disabled = true; // says "sold out 12 times last year", which a new product can't claim
-
-  const dd = byType('presela-product-dropdowns').settings;
-  Object.assign(dd, { title_1: 'Description', use_product_description: true, answer_1: '', title_2: 'Satisfaction Guarantee', title_3: 'Shipping & Delivery',
-    answer_2: '<p>Not happy with it? Email us within 30 days of delivery. We will help you with your return and refund.</p>',
-    answer_3: `<p>We ship within ${settings.ship_hours} hours. Delivery takes ${range} days. We email you a tracking link.</p>`,
-    title_4: '', answer_4: '', title_5: '', answer_5: '', title_6: '', answer_6: '', open_first: false });
+  const range = days(settings), need = (o, k, what) => { if (!o?.[k]) throw new Error(`Your template changed: "${what || k}" is missing. Ask Claude to update the tool.`); return o[k]; };
+  // One delivery time everywhere: any "5–8 days" already on the template becomes your delivery setting.
+  const t = JSON.parse(JSON.stringify(base), (k, v) => (typeof v === 'string' ? v.replace(/\b\d+\s?[–-]\s?\d+ (?=(?:business )?days)/g, `${range} `).replace(/(ships? (?:out )?within )\d+ hours/gi, `$1${settings.ship_hours} hours`) : v));
+  const S = t.sections, main = need(S, 'main'), info = Object.values(main.blocks).find((b) => b.type === '_product-details'); if (!info) throw new Error('Your template changed: the product area is missing. Ask Claude to update the tool.');
+  const byType = (type) => { const b = Object.values(info.blocks).find((x) => x.type === type); if (!b) throw new Error(`Your template changed: "${type}" is missing. Ask Claude to update the tool.`); return b; };
+  Object.assign(byType('buy-buttons').settings, { presela_bundle_choices: true, presela_delivery_days: settings.delivery_max, presela_qty_1: 1, presela_qty_2: 2, presela_qty_3: 3 });
+  byType('presela-hourly-purchases').settings.count = keepCount ?? '0';
+  byType('presela-product-dropdowns').settings.use_product_description = true;
 
   const story = [];
   (page.sections || []).forEach((s, i) => {
@@ -123,38 +103,32 @@ export function buildTemplate(base, { page, settings, reviews, images, keepCount
     const pic = { type: 'group', name: 'Picture', settings: { content_direction: 'column', width: 'custom', custom_width: 50, width_mobile: 'fill', ...pad },
       blocks: { image: { type: 'image', settings: { image: shopImage(images[s.asset_id]), image_ratio: 'adapt', width: 'fill', width_mobile: 'fill', border_radius: 14, ...pad } } }, block_order: ['image'] };
     const words = { type: 'group', name: 'Words', settings: { content_direction: 'column', gap: 10, width: 'custom', custom_width: 50, width_mobile: 'fill', ...pad },
-      blocks: { heading: { type: 'text', settings: { text: `<h2>${esc(clean(s.heading))}</h2>`, width: '100%', max_width: 'none', alignment: 'left', type_preset: 'h2', text_color: '#0f1b33', ...pad } },
-        body: { type: 'text', settings: { text: paras(s.body) || '<p></p>', width: '100%', max_width: 'none', alignment: 'left', type_preset: 'custom', font_size: '1.125rem', line_height: 'normal', text_color: '#33445f', ...pad } } }, block_order: ['heading', 'body'] };
-    S[id] = { type: 'section', name: `Picture + words ${i + 1}`, blocks: { pic, words }, block_order: i % 2 ? ['words', 'pic'] : ['pic', 'words'],
+      blocks: { heading: { type: 'text', settings: { text: `<h2>${esc(clean(s.heading))}</h2>`, width: '100%', max_width: 'none', alignment: 'left', type_preset: 'h2', ...pad } },
+        body: { type: 'text', settings: { text: paras(s.body) || '<p></p>', width: '100%', max_width: 'none', alignment: 'left', type_preset: 'custom', font_size: '1.125rem', line_height: 'normal', ...pad } } }, block_order: ['heading', 'body'] };
+    S[id] = { type: 'section', name: `Picture + words ${i + 1}`, blocks: { pic, words }, block_order: ['pic', 'words'],
       settings: { content_direction: 'row', vertical_on_mobile: true, horizontal_alignment: 'center', vertical_alignment: 'center', gap: 24, section_width: 'page-width', section_height: '', background_color: '', 'padding-block-start': 18, 'padding-block-end': 18 } };
   });
+  // Valentine's templates carry a story written for one gift (like the hug necklace). Your picture sections take its place.
+  for (const k of [...t.order]) if (/^presela-valentine-/.test(S[k]?.type)) { t.order.splice(t.order.indexOf(k), 1); delete S[k]; }
+  const css = t.order.indexOf('presela_story'); t.order.splice((css >= 0 ? css : t.order.indexOf('main')) + 1, 0, ...story);
 
-  const rev = need(S, 'presela_reviews'), rb = need(rev.blocks, 'presela_customer_reviews');
-  const storeOnly = real.every((r) => !r.product_id);
-  Object.assign(rb.settings, { summary_text: '', heading: storeOnly ? 'What shoppers say' : 'What buyers say', subheading: storeOnly ? 'about our store' : '' });
-  rb.blocks = {}; rb.block_order = [];
-  real.slice(0, 12).forEach((r, i) => { const k = `review_${i + 1}`; rb.block_order.push(k);
-    rb.blocks[k] = { type: '_presela-review', settings: { rating: r.rating, show_title: false, title: '', text: paras(r.body), name: clean(r.name), verified: false, verified_label: '', date: clean(r.review_date) } }; });
-  rev.disabled = !real.length;
+  const mine = (reviews || []).filter((r) => r.is_real).slice(0, 12), box = Object.values(S).flatMap((x) => Object.values(x.blocks || {})).find((b) => b.type === 'presela-customer-reviews');
+  if (box && mine.length) { const ids = mine.map((r, i) => { const k = `pt_review_${i + 1}`; box.blocks[k] = { type: '_presela-review', settings: { rating: r.rating, show_title: false, title: '', text: paras(r.body), name: clean(r.name), verified: false, verified_label: '', date: clean(r.review_date) } }; return k; }); box.block_order = [...ids, ...box.block_order]; }
 
-  const faq = need(S, 'presela_faq'); faq.settings.purchase_shipping_text = `Order now · Arrives in ${range} days`;
-  faq.blocks = {}; faq.block_order = [];
-  [...(page.faqs || []), ...fixedFaqs(settings)].slice(0, 7).forEach((f, i) => { const k = `q_${i + 1}`; faq.block_order.push(k);
+  const faq = Object.values(S).find((x) => x.type === 'presela-product-faq'); if (!faq) throw new Error('Your template changed: the questions are missing. Ask Claude to update the tool.');
+  const keep = faq.block_order.filter((k) => STORE_FAQ.test(faq.blocks[k].settings.question)).slice(0, 3), old = faq.blocks; faq.blocks = {}; faq.block_order = [];
+  (page.faqs || []).slice(0, 7 - keep.length).forEach((f, i) => { const k = `pt_q_${i + 1}`; faq.block_order.push(k);
     faq.blocks[k] = { type: 'question', settings: { question: clean(f.q), answer: paras(f.a), open_by_default: false, policy: 'none', link_text: '' } }; });
-
-  if (!opt.compare) delete S.presela_compare;
-  t.order = ['main', 'presela_story', ...story, ...(opt.compare && S.presela_compare ? ['presela_compare'] : []), 'presela_reviews', 'presela_promise', 'presela_faq'];
-  for (const k of t.order) need(S, k);
-  const extra = Object.keys(S).filter((k) => !t.order.includes(k)); if (extra.length) throw new Error(`universal-pro has a new section (${extra.join(', ')}). Ask Claude to update the tool.`);
+  for (const k of keep) { faq.blocks[k] = old[k]; faq.block_order.push(k); }
   return t;
 }
 
 /** The product itself. Buy 1/2/3 are real options with their own price, so cart and checkout always match the page. */
-export function productInput({ product, page, handle, suffix, files, live }) {
+export function productInput({ product, page, handle, suffix, files, live, tags = [] }) {
   const unit = clean(page.unit) || 'unit', units = clean(page.units) || 'units', c = (q) => { const v = q === 1 ? [product.item_cost, product.ship_cost, product.tax_cost].reduce((a, x) => a + (n(x) ?? 0), 0) : n(product['cost_' + q]); return v ? v.toFixed(2) : null; };
   const name = (q) => `${q} ${q === 1 ? unit : units}`;
   return {
-    title: clean(page.title), handle, descriptionHtml: paras(page.description), vendor: 'Presela', templateSuffix: suffix, tags: ['free-gift-eligible', 'product-tester'],
+    title: clean(page.title), handle, descriptionHtml: paras(page.description), vendor: 'Presela', templateSuffix: suffix, tags: ['free-gift-eligible', 'product-tester', ...tags],
     ...(live ? {} : { status: 'DRAFT' }), seo: { title: clean(page.seo_title || page.title).slice(0, 70), description: clean(page.seo_description).slice(0, 160) },
     files, productOptions: [{ name: 'Pack', position: 1, values: [1, 2, 3].map((q) => ({ name: name(q) })) }],
     variants: [1, 2, 3].map((q) => ({ optionValues: [{ optionName: 'Pack', name: name(q) }], position: q, price: Number(product['price_' + q]).toFixed(2), ...(n(product['compare_' + q]) ? { compareAtPrice: Number(product['compare_' + q]).toFixed(2) } : {}),

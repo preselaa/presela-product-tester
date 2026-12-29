@@ -1,5 +1,5 @@
-// Saves ONE product's own template file to the live theme repo. It can only create or update files that start
-// with templates/product.universal-pro-t- , so no other page can ever be changed from here.
+// Saves ONE product's own template file to the live theme repo. It can only create or update files with "-pt-" in
+// the name (the tool's own pages), so no other page can ever be changed from here.
 import { SUFFIX_RE } from './page.js';
 const API = 'https://api.github.com/repos/preselaa/presela-theme/contents/';
 const head = () => { const t = Deno.env.get('GITHUB_THEME_TOKEN'); if (!t) throw new Error('GitHub is not connected yet. See Settings.'); return { authorization: `Bearer ${t}`, accept: 'application/vnd.github+json', 'user-agent': 'presela-product-tester', 'x-github-api-version': '2022-11-28' }; };
