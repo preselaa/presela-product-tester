@@ -316,8 +316,8 @@ async function makeDraft(product_id: string, step: Step) {
   const text = JSON.stringify(buildTemplate(base, { rev: p.rev, guide: p.review_guide, look: p.template_base, page, settings: c.settings, reviews: c.reviews, images, keepCount, options: optionsFor(c.settings, p), typed, videos: picked.filter((a) => a.kind === 'video').map((a) => a.id), samples: live ? [] : samplesOf(p) }), null, 2), mark = text.match(MARK_RE)?.[0] || 'pt_story_1';
   must(await db.from('products').update({ template_suffix: suffix }).eq('id', p.id).select('id'));
   const commit = old && stripHeader(old.text).trim() === text.trim() ? p.theme_commit : await gh.saveTemplate(suffix, text, page.title, old?.sha);
-  await step('Waiting for your theme to update', 78);
-  const f = `templates/product.${suffix}.json`; let there = false; for (let i = 0; i < 25 && !there; i++) { const x = (await shop.themeFiles([f]))[f]; there = !!x && x.includes(mark); // the new version, not just any version
+  await step('Waiting for Shopify to show it. This can take a minute', 78);
+  const f = `templates/product.${suffix}.json`; let there = false; for (let i = 0; i < 34 && !there; i++) { const x = (await shop.themeFiles([f]))[f]; there = !!x && x.includes(mark); // the new version, not just any version
     if (!there) await new Promise((r) => setTimeout(r, 3000)); }
   if (!there) throw new Error('GitHub saved the page, but Shopify has not picked it up yet. Try again in a minute.');
 
