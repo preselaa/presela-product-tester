@@ -34,3 +34,4 @@ dialog{border:0;border-radius:16px;padding:22px;width:min(94vw,520px);max-height
 @media(max-width:560px){h1{font-size:25px}.card{padding:15px}.dlg3{grid-template-columns:1fr}.tabs a{font-size:16px}.g3{gap:8px}.g3 input{padding:11px 8px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .note.ok{background:var(--goodbg)}.note.bad{background:var(--badbg)}.note.wrn{background:var(--warnbg)}#job:empty{display:none}label input,label textarea,label select{font-weight:400}.card.pc{padding:0}
+code{background:var(--info);padding:4px 8px;border-radius:6px;font-size:15px}ol li{padding-left:4px}

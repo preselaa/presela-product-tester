@@ -1,13 +1,16 @@
 // Page rules, page checks, and the builder that turns universal-pro into a product's own template.
 import { ends95, n } from './calc.js';
 // Looks you can start from. The original templates are only ever read, never changed.
-export const LOOKS = { 'universal-pro': { name: 'Universal Pro', base: 'universal-pro', tags: [] }, valentine: { name: "Valentine's", base: 'valentine-hug', tags: ['valentines'] } };
+export const LOOKS = { 'universal-pro': { name: 'Universal Pro', base: 'universal-pro', tags: [] }, valentine: { name: "Valentine's", base: 'valentine-hug', tags: ['valentines'] },
+  // Works on any Shopify theme: copies the store's normal product page and adds plain sections to it.
+  store: { name: "Your store's normal page", base: null, tags: [] } };
+export const fileFor = (base) => (base ? `templates/product.${base}.json` : 'templates/product.json');
 // Any holiday template you add later with one of these names shows up in the picker by itself.
 const HOLIDAY = /^universal-(christmas|halloween|easter|mothers-day|fathers-day|july-4th|thanksgiving|black-friday|new-year|spring|summer|fall|winter|holiday)$/;
 export const lookFor = (key) => (Object.hasOwn(LOOKS, key) ? LOOKS[key] : HOLIDAY.test(key) ? { name: key.replace('universal-', '').replace(/-/g, ' ').replace(/\b[a-z]/g, (c) => c.toUpperCase()), base: key, tags: [] } : null);
 export const holidayKeys = (files) => files.map((f) => (f.match(/^templates\/product\.(.+)\.json$/) || [])[1]).filter((k) => k && HOLIDAY.test(k));
 export const MARK = '-pt-';
-export const SUFFIX_RE = /^(?:universal-[a-z0-9-]+|valentine)-pt-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const SUFFIX_RE = /^(?:universal-[a-z0-9-]+|valentine|store)-pt-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const slug = (s, max = 40) => String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, max).replace(/-+$/, '') || 'product';
 export const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // Shopify settings can hold Liquid code. Page text never should, so the braces are taken out.
@@ -86,7 +89,24 @@ export const stripHeader = (s) => String(s).replace(/^\s*\/\*[\s\S]*?\*\//, '');
 export const shopImage = (name) => (name ? `shopify://shop_images/${name}` : '');
 
 /** Your template in, a full copy out for one product. Everything on it stays. Only the product's own parts are filled in. */
-export function buildTemplate(base, { page, settings, reviews, images, keepCount }) {
+export function buildTemplate(base, opts) { return opts.look === 'store' ? buildAny(base, opts) : buildPresela(base, opts); }
+
+const block = (html) => ({ type: 'custom-liquid', settings: { custom_liquid: html } });
+/** Any theme. Uses the "Custom liquid" section, which Shopify's own themes all have. */
+function buildAny(base, { page, settings, reviews, images }) {
+  const t = structuredClone(base), S = t.sections; if (!S?.main || !t.order?.includes('main')) throw new Error("This theme's product page can't be copied. Ask Claude for help.");
+  const range = days(settings), css = '<style>.pt{max-width:1000px;margin:0 auto;padding:22px 18px;font-size:18px;line-height:1.55}.pt h2{margin:0 0 10px;font-size:28px;line-height:1.2}.pt p{margin:0 0 10px}.pt-two{display:grid;gap:22px;align-items:center}.pt img{display:block;width:100%;height:auto;border-radius:12px}.pt details{border-top:1px solid rgba(128,128,128,.35);padding:14px 0}.pt summary{font-weight:700;cursor:pointer}.pt details p{margin:10px 0 0}.pt blockquote{margin:0 0 14px;padding:16px;border:1px solid rgba(128,128,128,.35);border-radius:12px}@media(min-width:750px){.pt-two{grid-template-columns:1fr 1fr}}</style>', add = [];
+  const put = (id, name, html) => { S[id] = { ...block(css + html), name }; add.push(id); };
+  (page.sections || []).forEach((s, i) => put(`pt_story_${i + 1}`, `Picture + words ${i + 1}`, `<div class="pt pt-two"><div>${images[s.asset_id] ? `<img src="{{ '${images[s.asset_id].replace(/[^\w. -]/g, '')}' | file_img_url: '1000x' }}" alt="" loading="lazy">` : ''}</div><div><h2>${esc(clean(s.heading))}</h2>${paras(s.body)}</div></div>`));
+  const mine = (reviews || []).filter((r) => r.is_real).slice(0, 12);
+  if (mine.length) put('pt_reviews', 'Reviews', `<div class="pt"><h2>What buyers say</h2>${mine.map((r) => `<blockquote><div aria-label="${r.rating} out of 5 stars">${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</div>${paras(r.body)}<b>${esc(clean(r.name))}</b></blockquote>`).join('')}</div>`);
+  put('pt_promise', 'Guarantee', '<div class="pt"><h2>30-day money-back guarantee</h2><p>Not happy with it? Contact us within 30 days of delivery and we will help you with your return and refund.</p></div>');
+  const faqs = [...(page.faqs || []), { q: 'When will I get it?', a: `We ship within ${settings.ship_hours} hours. Delivery takes ${range} days. We email you a tracking link.` }, { q: "What if I don't like it?", a: 'You have 30 days to send it back. Contact us and we will help.' }].slice(0, 7);
+  put('pt_faq', 'Questions', `<div class="pt"><h2>Questions? We have answers</h2>${faqs.map((f) => `<details><summary>${esc(clean(f.q))}</summary>${paras(f.a)}</details>`).join('')}</div>`);
+  t.order.splice(t.order.indexOf('main') + 1, 0, ...add); return t;
+}
+
+function buildPresela(base, { page, settings, reviews, images, keepCount }) {
   const range = days(settings), need = (o, k, what) => { if (!o?.[k]) throw new Error(`Your template changed: "${what || k}" is missing. Ask Claude to update the tool.`); return o[k]; };
   // One delivery time everywhere: any "5–8 days" already on the template becomes your delivery setting.
   const t = JSON.parse(JSON.stringify(base), (k, v) => (typeof v === 'string' ? v.replace(/\b\d+\s?[–-]\s?\d+ (?=(?:business )?days)/g, `${range} `).replace(/(ships? (?:out )?within )\d+ hours/gi, `$1${settings.ship_hours} hours`) : v));
@@ -124,11 +144,11 @@ export function buildTemplate(base, { page, settings, reviews, images, keepCount
 }
 
 /** The product itself. Buy 1/2/3 are real options with their own price, so cart and checkout always match the page. */
-export function productInput({ product, page, handle, suffix, files, live, tags = [] }) {
+export function productInput({ product, page, handle, suffix, files, live, tags = [], vendor = 'My store' }) {
   const unit = clean(page.unit) || 'unit', units = clean(page.units) || 'units', c = (q) => { const v = q === 1 ? [product.item_cost, product.ship_cost, product.tax_cost].reduce((a, x) => a + (n(x) ?? 0), 0) : n(product['cost_' + q]); return v ? v.toFixed(2) : null; };
   const name = (q) => `${q} ${q === 1 ? unit : units}`;
   return {
-    title: clean(page.title), handle, descriptionHtml: paras(page.description), vendor: 'Presela', templateSuffix: suffix, tags: ['free-gift-eligible', 'product-tester', ...tags],
+    title: clean(page.title), handle, descriptionHtml: paras(page.description), vendor, templateSuffix: suffix, tags: ['product-tester', ...tags],
     ...(live ? {} : { status: 'DRAFT' }), seo: { title: clean(page.seo_title || page.title).slice(0, 70), description: clean(page.seo_description).slice(0, 160) },
     files, productOptions: [{ name: 'Pack', position: 1, values: [1, 2, 3].map((q) => ({ name: name(q) })) }],
     variants: [1, 2, 3].map((q) => ({ optionValues: [{ optionName: 'Pack', name: name(q) }], position: q, price: Number(product['price_' + q]).toFixed(2), ...(n(product['compare_' + q]) ? { compareAtPrice: Number(product['compare_' + q]).toFixed(2) } : {}),
