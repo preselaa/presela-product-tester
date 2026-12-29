@@ -122,7 +122,9 @@ The screen sends `POST /functions/v1/api` with `{ "action": "...", ... }`.
 3. Sonnet writes the page. It gets: the facts, `my_claims`, the owner's page rules and notes, buyer problems from competitor pages, hooks from competitor ads, whether it's a gift, and the words from the store's 5 newest product pages so it matches their voice.
 4. Haiku compares the page to the facts and lists anything not backed up. The owner sees these as suggestions and can click "It's true".
 
-Writing rules: aggressive, starts from the buyer's pain, 6th-grade words, no confusing specs. It must not make up facts, reviews, ratings or sales numbers.
+All rules live in `supabase/functions/api/rules.js`. The Rules page (`#/rules`) shows every one. The owner's changes are in `settings.rules` as `{off:[ids], text:{id:words}}` and the prompts, page checks and builder all read them. `FIXED` lists the ones with no off switch: no made-up claims, reviews or numbers, a rival owner's yes for their photos, publish only on a click, owner login.
+
+Writing rules as they start out: aggressive, starts from the buyer's pain, 6th-grade words, no confusing specs. It must not make up facts, reviews, ratings or sales numbers.
 
 **Money.** Before each call, `reserve_ai()` holds the highest possible cost and refuses if it would pass the daily cap ($3) or monthly cap. After the call the real cost replaces it.
 

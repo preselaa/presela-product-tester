@@ -1,5 +1,6 @@
 // Page rules, page checks, and the builder that turns universal-pro into a product's own template.
 import { ends95, n } from './calc.js';
+import { isOn } from './rules.js';
 // Looks you can start from. The original templates are only ever read, never changed.
 export const LOOKS = { 'universal-pro': { name: 'Universal Pro', base: 'universal-pro', tags: [] }, valentine: { name: "Valentine's", base: 'valentine-hug', tags: ['valentines'] },
   // Works on any Shopify theme: copies the store's normal product page and adds plain sections to it.
@@ -83,47 +84,48 @@ const SPEC = /\b\d+(?:\.\d+)?\s?(?:mm|cm|mah|rpm|lumens?|lm|nm|kpa|psi|db|hz|khz
 // Runs in the screen while you type, and again in the engine before anything is sent to Shopify.
 export function checkPage(page, { product, assets, settings, permissions }) {
   const out = []; const stop = (where, msg) => out.push({ level: 'stop', where, msg }); const warn = (where, msg) => out.push({ level: 'warn', where, msg });
+  const on = (id) => isOn(settings, id); // the Rules page
   if (!page) { stop('Page', 'Write the page first.'); return out; }
   if (!page.title?.trim()) stop('Title', 'Add a title.');
   if (!page.description?.trim()) stop('Description', 'Add a description.');
-  if (String(page.hook || '').length > 90) warn('Hook', 'Shorter hits harder. Aim for one line.');
+  if (on('c_long') && String(page.hook || '').length > 90) warn('Hook', 'Shorter hits harder. Aim for one line.');
   if ((page.compare?.rows || []).length > 6) stop('Table', 'Only 6 rows fit.');
   const secs = page.sections || [], faqs = page.faqs || [];
   if (secs.length < 1) stop('Picture sections', 'Add at least one.');
   if (faqs.length > 4) stop('Questions', 'Too many. Your template adds shipping, tracking and refund questions, so keep yours to 4.');
-  if (faqs.length < 3) warn('Questions', 'Add a few more so there are 6 to 7 in total.');
+  if (on('c_fewfaq') && faqs.length < 3) warn('Questions', 'Add a few more so there are 6 to 7 in total.');
   const chosen = (assets || []).filter((a) => a.selected), pics = chosen.filter((a) => a.kind === 'image');
   if (!pics.length) stop('Photos', 'Pick at least one photo.');
   if (chosen.filter((a) => a.kind === 'video').length > 1) stop('Videos', 'Only one video per page.');
   secs.forEach((s, i) => {
     if (!s.asset_id || !pics.some((a) => a.id === s.asset_id)) stop(`Picture section ${i + 1}`, 'Choose one of your picked photos.');
-    if (String(s.body || '').split(/\s+/).length > 45) warn(`Picture section ${i + 1}`, 'A bit long. Older buyers skip long text.');
+    if (on('c_long') && String(s.body || '').split(/\s+/).length > 45) warn(`Picture section ${i + 1}`, 'A bit long. Older buyers skip long text.');
   });
   for (const a of chosen) {
     if (a.origin === 'competitor' && !(permissions || []).some((p) => p.domain === a.domain && p.said_yes)) stop('Photos', `No saved yes from the owner of ${a.domain}.`);
-    if (a.flagged && !a.flag_ok) stop('Photos', `One photo was flagged: ${a.flag_reason || 'another brand may be showing'}. Unpick it or tap "It's fine".`);
-    else if (a.kind === 'image' && !a.checked) warn('Photos', 'Some photos have not been checked for other brands yet.');
+    if (a.flagged && !a.flag_ok && on('c_flag')) stop('Photos', `One photo was flagged: ${a.flag_reason || 'another brand may be showing'}. Unpick it or tap "It's fine".`);
+    else if (a.kind === 'image' && !a.checked && on('c_unchecked')) warn('Photos', 'Some photos have not been checked for other brands yet.');
   }
-  if (String(page.description || '').split(/\s+/).length > 90) warn('Description', 'Keep it under about 90 words.');
+  if (on('c_long') && String(page.description || '').split(/\s+/).length > 90) warn('Description', 'Keep it under about 90 words.');
   const want = days(settings).replace('–', '-');
   for (const [where, text] of pageTexts(page)) {
-    if (/https?:|www\.|<\s*a\b|\]\(/i.test(text)) stop(where, 'No links allowed here.');
-    if (FAKE.test(text)) warn(where, `"${text.match(FAKE)[0]}": make sure this number is real.`);
-    if (HYPE.test(text)) warn(where, `"${text.match(HYPE)[0]}" needs to be true.`);
-    if (SPEC.test(text)) warn(where, `"${text.match(SPEC)[0]}" may confuse people. Say it in plain words.`);
-    for (const m of String(text).matchAll(/(\d+)\s*(?:-|–|to)\s*(\d+)\s*(?:business |working )?days/gi)) if (`${m[1]}-${m[2]}` !== want) stop(where, `Says ${m[1]}–${m[2]} days, but your delivery time is ${days(settings)} days.`);
-    if (grade(text) > 7 && /^(Description|Picture section \d+|Answer \d+)$/.test(where)) warn(where, `Reads at about grade ${Math.round(grade(text))}. Try shorter words.`);
+    if (on('c_links') && /https?:|www\.|<\s*a\b|\]\(/i.test(text)) stop(where, 'No links allowed here.');
+    if (on('c_numbers') && FAKE.test(text)) warn(where, `"${text.match(FAKE)[0]}": make sure this number is real.`);
+    if (on('c_hype') && HYPE.test(text)) warn(where, `"${text.match(HYPE)[0]}" needs to be true.`);
+    if (on('c_specs') && SPEC.test(text)) warn(where, `"${text.match(SPEC)[0]}" may confuse people. Say it in plain words.`);
+    if (on('c_days')) for (const m of String(text).matchAll(/(\d+)\s*(?:-|–|to)\s*(\d+)\s*(?:business |working )?days/gi)) if (`${m[1]}-${m[2]}` !== want) stop(where, `Says ${m[1]}–${m[2]} days, but your delivery time is ${days(settings)} days.`);
+    if (on('c_grade') && grade(text) > 7 && /^(Description|Picture section \d+|Answer \d+)$/.test(where)) warn(where, `Reads at about grade ${Math.round(grade(text))}. Try shorter words.`);
   }
   for (const i of [1, 2, 3]) {
     const p = product['price_' + i], c = product['compare_' + i];
-    if (!ends95(p)) stop(`Buy ${i} price`, 'Must be filled in and end in .95.');
-    if (n(c) !== null && !ends95(c)) stop(`Buy ${i} old price`, 'Must end in .95.');
-    if (n(c) !== null && n(p) !== null && n(c) <= n(p)) stop(`Buy ${i} old price`, 'Must be higher than the price.');
+    if (!(n(p) > 0)) stop(`Buy ${i} price`, 'Must be filled in.'); else if (on('c_95') && !ends95(p)) stop(`Buy ${i} price`, 'Must end in .95.');
+    if (on('c_95') && n(c) !== null && !ends95(c)) stop(`Buy ${i} old price`, 'Must end in .95.');
+    if (on('c_old') && n(c) !== null && n(p) !== null && n(c) <= n(p)) stop(`Buy ${i} old price`, 'Must be higher than the price.');
   }
-  if (n(product.price_1) !== null && n(product.price_2) !== null && n(product.price_2) >= 2 * n(product.price_1) + 0.01) warn('Buy 2 price', 'Buying 2 saves nothing right now.');
+  if (on('c_two') && n(product.price_1) !== null && n(product.price_2) !== null && n(product.price_2) >= 2 * n(product.price_1) + 0.01) warn('Buy 2 price', 'Buying 2 saves nothing right now.');
   if (page.checked_key === null) warn('Claim', 'Claude could not check your claims yet. It will try again before you publish.');
   const flat = (x) => String(x).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), whole = flat(pageTexts(page).map(([, t]) => t).join(' '));
-  for (const u of page.unsupported || []) if (whole.includes(flat(u.text)) && !(page.accepted || []).includes(u.text)) warn('Claim', `"${u.text}" is not in the supplier listing. ${u.why || ''}`);
+  if (on('c_claims')) for (const u of page.unsupported || []) if (whole.includes(flat(u.text)) && !(page.accepted || []).includes(u.text)) warn('Claim', `"${u.text}" is not in the supplier listing. ${u.why || ''}`);
   const seen = new Set(); return out.filter((x) => { const k = x.where + x.msg; return !seen.has(k) && seen.add(k); });
 }
 
@@ -146,13 +148,14 @@ export function shiftBlue(r, g, b, to) {
 }
 const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)), toHex = (c) => '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
 /** One page in another color: the page itself, plus the logo, top bar, footer and cart drawer while a shopper is on it. */
-function paint(t, hex) {
+function paint(t, hex, chrome = true) {
   const to = rgbOf(hex), line = mix(hex, 0.75), soft = mix(hex, 0.92), deep = dark(hex);
   const fix = (v) => v.replace(/#[0-9a-f]{6}\b/gi, (c) => { const n = shiftBlue(...rgbOf(c), to); return n ? toHex(n) : c; }).replace(/rgba\((\d+),\s?(\d+),\s?(\d+)/g, (m, r, g, b) => { const n = shiftBlue(+r, +g, +b, to); return n ? `rgba(${n.join(',')}` : m; });
   const out = JSON.parse(JSON.stringify(t), (k, v) => (typeof v === 'string' ? fix(v) : v));
   const swap = [['#19376A', hex], ['#19376a', hex], ['#142B50', deep], ['#142b50', deep], ['#D6E7F0', line], ['#d6e7f0', line], ['#BCDCE4', line], ['#bcdce4', line]].map(([a, b]) => ` | replace: '${a}', '${b}'`).join('');
   const js = `(function(){var to=[${to.join(',')}],f=${String(shiftBlue).replace(/\s*\n\s*/g, ' ')};function s(v){return v.replace(/#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})(?![0-9a-f])/gi,function(m,a,b,c){var n=f(parseInt(a,16),parseInt(b,16),parseInt(c,16),to);return n?'rgb('+n.join(',')+')':m}).replace(/rgb(a?)\\((\\d+),? (\\d+),? (\\d+)/g,function(m,a,x,y,z){var n=f(+x,+y,+z,to);return n?'rgb'+a+'('+n.join(', '):m})}function w(l){for(var i=0;i<l.length;i++){var r=l[i];if(r.cssRules&&r.cssRules.length)w(r.cssRules);if(!r.style)continue;for(var j=0;j<r.style.length;j++){var p=r.style[j],v=r.style.getPropertyValue(p);if(!/#|rgb/.test(v))continue;var n=s(v);if(n!==v)r.style.setProperty(p,n,r.style.getPropertyPriority(p))}}}function go(){for(var i=0;i<document.styleSheets.length;i++){try{w(document.styleSheets[i].cssRules)}catch(e){}}}go();document.addEventListener('DOMContentLoaded',go);window.addEventListener('load',go)})();`;
   const css = `{%- capture pt_vars -%}{%- render 'theme-styles-variables' -%}{%- render 'color-palette' -%}{%- endcapture -%}{{ pt_vars${swap} }}<style id="pt-color">header .header-logo img{opacity:0!important}header .header-logo [data-testid="header-logo"]{display:inline-block;background:${hex};-webkit-mask:url("{{ settings.logo | image_url: width: 600 }}") center/contain no-repeat;mask:url("{{ settings.logo | image_url: width: 600 }}") center/contain no-repeat}.ps-sale{background:${hex}!important}.ps-sale-clock b{background:rgba(0,0,0,.25)!important}.ps-footer{background:${deep}!important}.ps-footer .ps-footer-logo{filter:brightness(0) invert(1)}.cart-bubble__background{background:${hex}!important}#cart-drawer .ps-cart-ribbon,#cart-drawer button[name=checkout]{background:${hex}!important;border-color:${hex}!important;color:#fff!important}.ps-bundle-popular,.ps-bundle-save{background:${hex}!important;border-color:${hex}!important}.ps-bundle-card[aria-pressed=true]{border-color:${hex}!important;background:${soft}!important}html body .add-to-cart-button.button-custom,html body .sticky-add-to-cart__bar .sticky-add-to-cart__button,html body .cmp-btn,html body .presela-faq__purchase-button{background:${hex}!important;border-color:${hex}!important;color:#fff!important}</style><script id="pt-color-js">${js}</script>`;
+  if (!chrome) return { t: out, css: css.replace(/header \.header-logo img[\s\S]*?#cart-drawer button\[name=checkout\]\{[^}]*\}/, '').replace(/<script[\s\S]*<\/script>/, '') };
   return { t: out, css };
 }
 
@@ -185,7 +188,7 @@ function buildPresela(base, { page, settings, reviews, images, keepCount, option
   const t = structuredClone(base);
   const S = t.sections, main = need(S, 'main'), info = Object.values(main.blocks).find((b) => b.type === '_product-details'); if (!info) throw new Error('Your template changed: the product area is missing. Ask Claude to update the tool.');
   const byType = (type) => { const b = Object.values(info.blocks).find((x) => x.type === type); if (!b) throw new Error(`Your template changed: "${type}" is missing. Ask Claude to update the tool.`); return b; };
-  Object.assign(byType('buy-buttons').settings, { presela_bundle_choices: true, presela_delivery_days: settings.delivery_min, presela_qty_1: 1, presela_qty_2: 2, presela_qty_3: 3 });
+  Object.assign(byType('buy-buttons').settings, { presela_bundle_choices: true, ...(isOn(settings, 'b_date') ? { presela_delivery_days: settings.delivery_min } : {}), presela_qty_1: 1, presela_qty_2: 2, presela_qty_3: 3 });
   const hourly = Object.values(info.blocks).find((b) => b.type === 'presela-hourly-purchases'); if (hourly && Number(keepCount) > 0) hourly.settings.count = keepCount; // a number you typed in Shopify is kept
   byType('presela-product-dropdowns').settings.use_product_description = true;
 
@@ -210,7 +213,7 @@ function buildPresela(base, { page, settings, reviews, images, keepCount, option
   else if (box && mine.length) { const ids = mine.map((r, i) => { const k = `pt_review_${i + 1}`; box.blocks[k] = { type: '_presela-review', settings: { rating: r.rating, show_title: false, title: '', text: paras(r.body), name: clean(r.name), verified: false, verified_label: '', date: clean(r.review_date) } }; return k; }); box.block_order = [...ids, ...box.block_order]; }
 
   const faq = Object.values(S).find((x) => x.type === 'presela-product-faq'); if (!faq) throw new Error('Your template changed: the questions are missing. Ask Claude to update the tool.');
-  const keep = faq.block_order.filter((k) => STORE_FAQ.test(faq.blocks[k].settings.question)).slice(0, 3), old = faq.blocks; faq.blocks = {}; faq.block_order = [];
+  const keep = !isOn(settings, 'b_storefaq') ? [] : faq.block_order.filter((k) => STORE_FAQ.test(faq.blocks[k].settings.question)).slice(0, 3), old = faq.blocks; faq.blocks = {}; faq.block_order = [];
   (page.faqs || []).slice(0, 7 - keep.length).forEach((f, i) => { const k = `pt_q_${i + 1}`; faq.block_order.push(k);
     faq.blocks[k] = { type: 'question', settings: { question: clean(f.q), answer: paras(f.a), open_by_default: false, policy: 'none', link_text: '' } }; });
   for (const k of keep) { faq.blocks[k] = old[k]; faq.block_order.push(k); }
@@ -232,7 +235,7 @@ function buildPresela(base, { page, settings, reviews, images, keepCount, option
     const html = hookHtml(page, off, hex); if (html) { group.blocks.pt_hook = { ...block(html), name: 'Hook and benefits' }; group.block_order.splice(group.block_order.findIndex((k) => group.blocks[k].type === 'price'), 0, 'pt_hook'); }
   }
   if (color === 'blue') return t;
-  const p = paint(t, hex), P = p.t.sections.main.blocks, host = Object.values(P).flatMap((b) => Object.values(b.blocks || {})).flatMap((b) => [b, ...Object.values(b.blocks || {})]).find((b) => b.type === 'custom-liquid');
+  const p = paint(t, hex, isOn(settings, 'b_chrome')), P = p.t.sections.main.blocks, host = Object.values(P).flatMap((b) => Object.values(b.blocks || {})).flatMap((b) => [b, ...Object.values(b.blocks || {})]).find((b) => b.type === 'custom-liquid');
   if (host) host.settings.custom_liquid = p.css + host.settings.custom_liquid; else { p.t.sections.pt_color = { ...block(p.css), name: 'Page color' }; p.t.order.push('pt_color'); }
   return p.t;
 }

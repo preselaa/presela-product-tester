@@ -3,6 +3,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { ask, keyCheck, HAIKU, SONNET, PROMPTS, obj, list, str, bool, int, maybe } from './claude.js';
 import { parseAdLibrary, kindOf, packOld, suggestPrices, parseKalodata, fromKalodataApi } from './calc.js';
 import { ICONS, LOOKS, MARK, optionsFor, samplesLeft, typedReviews, fileFor, lookFor, holidayKeys, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
+import { isOn } from './rules.js';
 import { domainOf, get, readPage, safeUrl, tidyList, tidyVideos } from './read.js';
 import * as gh from './github.js';
 import { kalodata, nextStep } from './calls.js';
@@ -126,13 +127,14 @@ async function readKalodata(source: any, x: any, step: Step) {
 
 async function checkPhotos(product_id: string, step: Step, pick: boolean) {
   let q = db.from('assets').select('*').eq('product_id', product_id).eq('kind', 'image').eq('checked', false); if (pick) q = q.neq('origin', 'competitor');
+  const st: any = must(await db.from('settings').select('*').single());
   const all: any[] = must(await q.order('selected', { ascending: false }).order('sort').limit(pick ? 18 : 30)), good: any[] = [];
   for (let i = 0; i < all.length; i += 6) {
     await step(`${pick ? 'Choosing the best photos' : 'Checking photos'}: ${Math.min(i + 6, all.length)} of ${all.length}`, 5 + Math.round(90 * i / all.length));
     const ok = (await Promise.all(all.slice(i, i + 6).map(async (a) => { try { const b = await bytesOf(a, 5e6), t = imageType(b); return t ? { a, part: { type: 'image', source: { type: 'base64', media_type: t, data: b64(b) } } } : null; } catch { return null; } }))).filter(Boolean) as any[]; if (!ok.length) continue;
-    const r = await ask(db, { product: product_id, purpose: 'Check photos', model: HAIKU, system: PROMPTS.images, maxTokens: 2500, schema: obj({ photos: list(obj({ number: int, shows: str, other_brand: bool, customer_photo: bool, reason: str, use: { type: 'string', enum: ['main', 'in_use', 'detail', 'skip'] } })) }),
+    const r = await ask(db, { product: product_id, purpose: 'Check photos', model: HAIKU, system: PROMPTS.images(st), maxTokens: 2500, schema: obj({ photos: list(obj({ number: int, shows: str, other_brand: bool, customer_photo: bool, reason: str, use: { type: 'string', enum: ['main', 'in_use', 'detail', 'skip'] } })) }),
       content: [...ok.flatMap((o, k) => [{ type: 'text', text: `Photo ${k + 1}:` }, o.part]), { type: 'text', text: `Check all ${ok.length} photos.` }] });
-    for (const p of r.photos) { const o = ok[p.number - 1]; if (!o) continue; const flagged = p.other_brand || p.customer_photo; if (!flagged && p.use !== 'skip') good.push({ id: o.a.id, use: p.use });
+    for (const p of r.photos) { const o = ok[p.number - 1]; if (!o) continue; if (!isOn(st, 'p_brand')) p.other_brand = false; if (!isOn(st, 'p_customer')) p.customer_photo = false; const flagged = p.other_brand || p.customer_photo; if (!flagged && p.use !== 'skip') good.push({ id: o.a.id, use: p.use });
       await db.from('assets').update({ checked: true, shows: p.shows.slice(0, 300), alt: o.a.alt || p.shows.slice(0, 200), flagged, flag_reason: flagged ? (p.customer_photo ? 'Looks like a customer photo. ' : '') + p.reason.slice(0, 200) : null, ...(p.customer_photo ? { selected: false } : {}) }).eq('id', o.a.id); }
   }
   if (!pick) return all.length;
@@ -154,13 +156,13 @@ async function writePage(product_id: string, step: Step, change = '') {
   const ideas: any[] = must(await db.from('sources').select('found').eq('product_id', product_id).eq('kind', 'competitor').eq('status', 'done'));
   const ads: any[] = must(await db.from('ads').select('hook').eq('product_id', product_id).order('days_running', { ascending: false }).limit(10));
   const probs = [...new Set(ideas.flatMap((s) => s.found?.problems || []))].slice(0, 12);
-  const own = await ownPages(), old = c.product.page, now = change && old ? { ...old, sections: old.sections.map((s: any) => ({ heading: s.heading, body: s.body, photo_number: pics.findIndex((a) => a.id === s.asset_id) + 1 })), accepted: undefined, unsupported: undefined, checked_key: undefined } : null;
-  const r = await ask(db, { product: product_id, purpose: change ? 'Change page' : 'Write page', model: SONNET, system: PROMPTS.write.replace('STORE_NAME', c.settings.store_name), maxTokens: 6000,
+  const own = isOn(c.settings, 'b_own') ? await ownPages() : '', old = c.product.page, now = change && old ? { ...old, sections: old.sections.map((s: any) => ({ heading: s.heading, body: s.body, photo_number: pics.findIndex((a) => a.id === s.asset_id) + 1 })), accepted: undefined, unsupported: undefined, checked_key: undefined } : null;
+  const r = await ask(db, { product: product_id, purpose: change ? 'Change page' : 'Write page', model: SONNET, system: PROMPTS.write(c.settings), maxTokens: 6000,
     schema: obj({ title: str, hook: str, benefits: list(obj({ icon: { type: 'string', enum: ICONS }, text: str })), unit: str, units: str, description: str, bullets: list(obj({ bold: str, text: str })), pitch_2: str, pitch_3: str, compare: obj({ heading: str, theirs: str, rows: list(obj({ what: str, ours: str, theirs: str })) }), sections: list(obj({ heading: str, body: str, photo_number: int })), faqs: list(obj({ q: str, a: str })), seo_title: str, seo_description: str }),
     content: `Working name: ${c.product.name}\nWHO BUYS: ${c.product.for_gift ? 'someone buying a GIFT for a person they love' : 'someone buying it for THEMSELVES'}\n\nOWNER'S RULES (every page):\n${c.settings.page_rules || 'none'}\n\nOWNER'S NOTES (this page):\n${c.product.page_notes || 'none'}\n\nFACTS (the only things you may claim):\n<page>${factText(c.product)}</page>\n\nIDEAS (buyer problems competitors talk about):\n<page>${probs.join('\n') || 'none'}</page>\n\nRIVAL AD HOOKS (beat these, never copy them):\n<page>${ads.map((a) => a.hook).filter(Boolean).join('\n') || 'none'}</page>\n\nPHOTOS:\n${pics.map((p, i) => `${i + 1}. ${p.shows || p.alt || 'product photo'}`).join('\n')}\n\nSTORE'S OWN PAGES (voice only):\n<page>${own || 'none'}</page>${change ? `\n\nCURRENT PAGE:\n<page>${JSON.stringify(now)}</page>\n\nCHANGE TO MAKE: ${change}` : ''}` });
   for (const k of Object.keys(r)) r[k] = JSON.parse(JSON.stringify(r[k]).replace(/\*\*/g, '')); // no stray bold marks
   let page: any = { title: r.title, hook: r.hook, benefits: r.benefits.slice(0, 6), bullets: r.bullets.slice(0, 7), pitch_2: r.pitch_2, pitch_3: r.pitch_3, compare: { ...r.compare, rows: r.compare.rows.slice(0, 6) }, unit: r.unit, units: r.units, description: r.description, seo_title: r.seo_title, seo_description: r.seo_description, accepted: old?.accepted || [],
-    sections: r.sections.slice(0, 3).map((s: any, i: number) => ({ heading: s.heading, body: s.body, asset_id: (pics[s.photo_number - 1] || pics[i % pics.length]).id })), faqs: r.faqs.slice(0, 4) };
+    sections: r.sections.slice(0, 6).map((s: any, i: number) => ({ heading: s.heading, body: s.body, asset_id: (pics[s.photo_number - 1] || pics[i % pics.length]).id })), faqs: r.faqs.slice(0, 4) };
   await step('Checking every claim against the supplier listing', 70);
   page = await verify(c.product, page);
   must(await db.from('products').update({ page, page_checks: checkPage(page, c), status: ['draft', 'live'].includes(c.product.status) ? c.product.status : 'building' }).eq('id', product_id).select('id'));
@@ -171,7 +173,7 @@ async function pickUpsells(product_id: string, step: Step) {
   const all = (await shop.gql(shop.Q.catalog)).products.nodes.map((x: any) => ({ id: x.id, title: x.title, handle: x.handle, price: Number(x.priceRangeV2.minVariantPrice.amount), image: x.featuredMedia?.preview?.image?.url || null })).filter((x: any) => x.price > 0 && x.id !== p.shopify_product_id && !/shipping protection|membership|\btest\b/i.test(x.title));
   if (!all.length) { await db.from('products').update({ upsells: [] }).eq('id', p.id); return; }
   await step('Picking add-ons', 60);
-  const r = await ask(db, { product: p.id, purpose: 'Pick upsells', model: HAIKU, system: PROMPTS.upsells, maxTokens: 1000, schema: obj({ picks: list(obj({ number: int, why: str })) }), content: `NEW PRODUCT: ${p.page?.title || p.name}. ${p.page?.description || ''}\n\nCATALOG:\n<page>${all.map((x: any, i: number) => `${i + 1}. ${x.title} ($${x.price})`).join('\n')}</page>` });
+  const r = await ask(db, { product: p.id, purpose: 'Pick upsells', model: HAIKU, system: PROMPTS.upsells(must(await db.from('settings').select('*').single())), maxTokens: 1000, schema: obj({ picks: list(obj({ number: int, why: str })) }), content: `NEW PRODUCT: ${p.page?.title || p.name}. ${p.page?.description || ''}\n\nCATALOG:\n<page>${all.map((x: any, i: number) => `${i + 1}. ${x.title} ($${x.price})`).join('\n')}</page>` });
   must(await db.from('products').update({ upsells: r.picks.map((k: any) => ({ ...all[k.number - 1], why: k.why.slice(0, 200) })).filter((x: any) => x.id).slice(0, 3) }).eq('id', p.id).select('id'));
 }
 
@@ -213,7 +215,7 @@ async function makeDraft(product_id: string, step: Step) {
   if (old) try { typed = typedReviews(JSON.parse(stripHeader(old.text))); } catch { /* start fresh */ }
   if (old) try { const o = JSON.parse(stripHeader(old.text)).sections.main.blocks['product-details'].blocks; keepCount = (Object.values(o) as any[]).find((x) => x.type === 'presela-hourly-purchases')?.settings.count; } catch { /* start at 0 */ }
   const text = JSON.stringify(buildTemplate(base, { look: p.template_base, page, settings: c.settings, reviews: c.reviews, images, keepCount, options: optionsFor(c.settings, p), typed }), null, 2);
-  if (live && samplesLeft(text)) throw new Error(`${samplesLeft(text)} review spots are still samples. Add real reviews first. The live page was not changed.`);
+  if (live && isOn(c.settings, 'c_samples') && samplesLeft(text)) throw new Error(`${samplesLeft(text)} review spots are still samples. Add real reviews first. The live page was not changed.`);
   must(await db.from('products').update({ template_suffix: suffix }).eq('id', p.id).select('id'));
   const commit = old && stripHeader(old.text).trim() === text.trim() ? p.theme_commit : await gh.saveTemplate(suffix, text, page.title, old?.sha);
   await step('Waiting for your theme to update', 78);
@@ -345,7 +347,7 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
       const stops = checkPage(p.page, c).filter((x: any) => x.level === 'stop'); if (stops.length) throw new Error(`Fix this first: ${stops[0].where}: ${stops[0].msg}`);
       // Reads the real page file, so reviews changed here or in the Shopify editor both count.
       const file = `templates/product.${p.template_suffix}.json`, saved = (await shop.themeFiles([file]))[file]; if (!saved) throw new Error('Could not read this page in Shopify. Nothing went live. Try again.');
-      const left = samplesLeft(saved); if (left) throw new Error(`Not live yet. ${left} review spot${left > 1 ? 's are' : ' is'} still a sample. Add real reviews on the Page tab, then update the draft.`);
+      const left = samplesLeft(saved); if (left && isOn(c.settings, 'c_samples')) throw new Error(`Not live yet. ${left} review spot${left > 1 ? 's are' : ' is'} still a sample. Add real reviews on the Page tab, then update the draft.`);
       if (!p.page.checked_key) { await step('Checking your claims', 10); must(await db.from('products').update({ page: await verify(p, p.page) }).eq('id', p.id).select('id')); }
       must(await db.from('products').update({ approved_at: new Date().toISOString() }).eq('id', p.id).select('id'));
       await step('Setting your sales channels', 25); const ch = await shop.channels(c.settings.channels), id = p.shopify_product_id;
