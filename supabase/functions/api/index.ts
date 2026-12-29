@@ -79,10 +79,10 @@ async function context(id: string) {
   const [product, assets, settings, permissions, reviews] = await Promise.all([db.from('products').select('*').eq('id', id).single(), db.from('assets').select('*').eq('product_id', id).order('sort').order('created_at'), db.from('settings').select('*').single(), db.from('permissions').select('*'), db.from('reviews').select('*').or(`product_id.eq.${id},product_id.is.null`).order('product_id', { nullsFirst: false }).order('created_at')]);
   return { product: must(product) as any, assets: must(assets) as any[], settings: must(settings) as any, permissions: must(permissions) as any[], reviews: must(reviews) as any[] };
 }
-const factText = (p: any) => (p.facts || []).map((f: any, i: number) => `${i + 1}. ${f.fact} ("${f.quote}")`).join('\n');
+const factText = (p: any) => [...(p.facts || []).map((f: any) => `${f.fact} ("${f.quote}")`), ...String(p.my_claims || '').split('\n').map((x) => x.trim()).filter(Boolean).map((x) => `${x} (the store owner says this is true)`)].map((x, i) => `${i + 1}. ${x}`).join('\n');
 const pageKey = async (page: any, facts: any) => { const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([pageTexts(page), facts]))); return [...new Uint8Array(h)].map((x) => x.toString(16).padStart(2, '0')).join('').slice(0, 24); };
 async function verify(p: any, page: any) {
-  const key = await pageKey(page, p.facts); if (page.checked_key === key) return page;
+  const key = await pageKey(page, factText(p)); if (page.checked_key === key) return page;
   const r = await ask(db, { product: p.id, purpose: 'Check claims', model: HAIKU, system: PROMPTS.verify, maxTokens: 3000, schema: obj({ unsupported: list(obj({ text: str, why: str })) }),
     content: `FACTS from the supplier listing:\n<page>${factText(p)}</page>\n\nPAGE:\n${pageTexts(page).map(([w, t]: any) => `[${w}] ${t}`).join('\n')}` });
   const body = squash(pageTexts(page).map(([, t]: any) => t).join(' '));
@@ -146,10 +146,11 @@ async function writePage(product_id: string, step: Step) {
   const c = await context(product_id), pics = c.assets.filter((a) => a.selected && a.kind === 'image'); if (!c.product.facts?.length) throw new Error('No facts found in the supplier listing. Try the Grab button.');
   await step('Writing your page', 20);
   const ideas: any[] = must(await db.from('sources').select('found').eq('product_id', product_id).eq('kind', 'competitor').eq('status', 'done'));
+  const ads: any[] = must(await db.from('ads').select('hook').eq('product_id', product_id).order('days_running', { ascending: false }).limit(10));
   const probs = [...new Set(ideas.flatMap((s) => s.found?.problems || []))].slice(0, 12);
   const r = await ask(db, { product: product_id, purpose: 'Write page', model: SONNET, system: PROMPTS.write.replace('STORE_NAME', c.settings.store_name), maxTokens: 6000,
     schema: obj({ title: str, unit: str, units: str, description: str, sections: list(obj({ heading: str, body: str, photo_number: int })), faqs: list(obj({ q: str, a: str })), seo_title: str, seo_description: str }),
-    content: `Working name: ${c.product.name}\n\nFACTS (the only things you may claim):\n<page>${factText(c.product)}</page>\n\nIDEAS (buyer problems competitors talk about):\n<page>${probs.join('\n') || 'none'}</page>\n\nPHOTOS:\n${pics.map((p, i) => `${i + 1}. ${p.shows || p.alt || 'product photo'}`).join('\n')}` });
+    content: `Working name: ${c.product.name}\nWHO BUYS: ${c.product.for_gift ? 'someone buying a GIFT for a person they love' : 'someone buying it for THEMSELVES'}\n\nFACTS (the only things you may claim):\n<page>${factText(c.product)}</page>\n\nIDEAS (buyer problems competitors talk about):\n<page>${probs.join('\n') || 'none'}</page>\n\nRIVAL AD HOOKS (beat these, never copy them):\n<page>${ads.map((a) => a.hook).filter(Boolean).join('\n') || 'none'}</page>\n\nPHOTOS:\n${pics.map((p, i) => `${i + 1}. ${p.shows || p.alt || 'product photo'}`).join('\n')}` });
   let page: any = { title: r.title, unit: r.unit, units: r.units, description: r.description, seo_title: r.seo_title, seo_description: r.seo_description, accepted: [],
     sections: r.sections.slice(0, 3).map((s: any, i: number) => ({ heading: s.heading, body: s.body, asset_id: (pics[s.photo_number - 1] || pics[i % pics.length]).id })), faqs: r.faqs.slice(0, 4) };
   await step('Checking every claim against the supplier listing', 70);
@@ -184,11 +185,11 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
   },
 
   // Paste links once. Everything after this runs by itself until the page is ready for you to check.
-  async start_auto({ name, links, look }, jwt) {
+  async start_auto({ name, links, look, for_gift, free_gift }, jwt) {
     const list = (Array.isArray(links) ? links : []).slice(0, 8).map((l: any) => { const url = safeUrl(l.url).href; return { url, kind: ['supplier', 'competitor', 'kalodata'].includes(l.kind) ? l.kind : kindOf(url) }; });
     if (!list.length) throw new Say('Paste at least one link.'); const given = String(name || '').trim().slice(0, 120);
     const set: any = must(await db.from('settings').select('default_look').single()), base = lookFor(look) ? look : set.default_look;
-    const p: any = must(await db.from('products').insert({ name: given || 'New product', name_auto: !given, template_base: base, auto: true }).select('id').single());
+    const p: any = must(await db.from('products').insert({ name: given || 'New product', name_auto: !given, template_base: base, for_gift: for_gift === true, free_gift: free_gift !== false, auto: true }).select('id').single());
     must(await db.from('sources').insert(list.map((l: any) => ({ product_id: p.id, kind: l.kind, url: l.url, domain: domainOf(l.url), method: 'link', status: 'queued' }))).select('id'));
     await actions.auto_next({ product_id: p.id }, jwt); return { product_id: p.id };
   },
@@ -301,7 +302,7 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
       if (!there) throw new Error('GitHub saved the page, but Shopify has not picked it up yet. Try again in a minute.');
 
       await step(live ? 'Updating the product' : 'Making the draft product', 88);
-      const input = productInput({ product: p, page, handle, suffix, live, vendor: c.settings.store_name, tags: [...(c.settings.product_tags || []), ...look.tags], files: picked.map((a) => ({ id: a.shopify_file_id })) });
+      const input = productInput({ product: p, page, handle, suffix, live, vendor: c.settings.store_name, tags: [...(c.settings.product_tags || []).filter((t: string) => p.free_gift !== false || !/free.?gift/i.test(t)), ...look.tags], files: picked.map((a) => ({ id: a.shopify_file_id })) });
       const made = (await shop.gql(shop.Q.productSet, { input, identifier: p.shopify_product_id ? { id: p.shopify_product_id } : null })).productSet.product;
       must(await db.from('products').update({ shopify_product_id: made.id, shopify_handle: made.handle, theme_commit: commit, status: live ? 'live' : 'draft', checklist: { ...p.checklist, product_page: true }, photo_url: Object.keys(images).length ? nodes.find((x) => x.image)?.image.url : p.photo_url }).eq('id', p.id).select('id'));
     });
