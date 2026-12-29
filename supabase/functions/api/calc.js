@@ -96,3 +96,6 @@ export function fromKalodataApi(d) {
   if (!d || (d.revenue == null && d.sales_volumn == null)) return null;
   return { name: d.product_name || null, period: 'Last 30 Days', revenue: n(d.revenue), sold: n(d.sales_volumn), price: n(d.unit_price) ?? n(d.min_price), rating: null, video_revenue: n(d.video_revenue), creators: n(d.creator_number), videos: n(d.video_number), first_seen: d.launch_date || null, trend: Array.isArray(d.revenue_trend) ? d.revenue_trend.map(Number).filter((x) => !isNaN(x)).slice(-60) : null };
 }
+
+/** Old price for a pack = what the same number costs bought one at a time. True, and it shows the saving. */
+export const packOld = (one, qty, now) => { const v = Math.floor(round2(n(one) * qty) - 0.95) + 0.95; return n(one) !== null && v > (n(now) ?? 0) ? round2(v) : null; };

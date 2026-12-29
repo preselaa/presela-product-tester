@@ -1,8 +1,8 @@
 // Presela Product Tester engine. Every request must come from the signed-in owner.
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { ask, HAIKU, SONNET, PROMPTS, obj, list, str, bool, int, maybe } from './claude.js';
-import { parseAdLibrary, kindOf, suggestPrices, parseKalodata, fromKalodataApi } from './calc.js';
-import { LOOKS, MARK, fileFor, lookFor, holidayKeys, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
+import { parseAdLibrary, kindOf, packOld, suggestPrices, parseKalodata, fromKalodataApi } from './calc.js';
+import { ICONS, LOOKS, MARK, optionsFor, fileFor, lookFor, holidayKeys, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
 import { domainOf, get, readPage, safeUrl, tidyList, tidyVideos } from './read.js';
 import * as gh from './github.js';
 import { kalodata, nextStep } from './calls.js';
@@ -142,16 +142,23 @@ async function checkPhotos(product_id: string, step: Step, pick: boolean) {
   return order.length;
 }
 
-async function writePage(product_id: string, step: Step) {
+// The words on your own newest pages, so new ones sound the same.
+async function ownPages() {
+  try { const d = await shop.gql('{ products(first:20, query:"status:active", sortKey:CREATED_AT, reverse:true){ nodes{ title descriptionHtml tags } } }');
+    return d.products.nodes.filter((x: any) => !x.tags.includes('product-tester') && /<li>/.test(x.descriptionHtml) && x.descriptionHtml.length > 350).slice(0, 5).map((x: any) => `${x.title}\n${x.descriptionHtml.replace(/<\/(p|li)>/g, '\n').replace(/<[^>]+>/g, '').slice(0, 900)}`).join('\n\n'); } catch { return ''; }
+}
+
+async function writePage(product_id: string, step: Step, change = '') {
   const c = await context(product_id), pics = c.assets.filter((a) => a.selected && a.kind === 'image'); if (!c.product.facts?.length) throw new Error('No facts found in the supplier listing. Try the Grab button.');
   await step('Writing your page', 20);
   const ideas: any[] = must(await db.from('sources').select('found').eq('product_id', product_id).eq('kind', 'competitor').eq('status', 'done'));
   const ads: any[] = must(await db.from('ads').select('hook').eq('product_id', product_id).order('days_running', { ascending: false }).limit(10));
   const probs = [...new Set(ideas.flatMap((s) => s.found?.problems || []))].slice(0, 12);
-  const r = await ask(db, { product: product_id, purpose: 'Write page', model: SONNET, system: PROMPTS.write.replace('STORE_NAME', c.settings.store_name), maxTokens: 6000,
-    schema: obj({ title: str, unit: str, units: str, description: str, sections: list(obj({ heading: str, body: str, photo_number: int })), faqs: list(obj({ q: str, a: str })), seo_title: str, seo_description: str }),
-    content: `Working name: ${c.product.name}\nWHO BUYS: ${c.product.for_gift ? 'someone buying a GIFT for a person they love' : 'someone buying it for THEMSELVES'}\n\nFACTS (the only things you may claim):\n<page>${factText(c.product)}</page>\n\nIDEAS (buyer problems competitors talk about):\n<page>${probs.join('\n') || 'none'}</page>\n\nRIVAL AD HOOKS (beat these, never copy them):\n<page>${ads.map((a) => a.hook).filter(Boolean).join('\n') || 'none'}</page>\n\nPHOTOS:\n${pics.map((p, i) => `${i + 1}. ${p.shows || p.alt || 'product photo'}`).join('\n')}` });
-  let page: any = { title: r.title, unit: r.unit, units: r.units, description: r.description, seo_title: r.seo_title, seo_description: r.seo_description, accepted: [],
+  const own = await ownPages(), old = c.product.page, now = change && old ? { ...old, sections: old.sections.map((s: any) => ({ heading: s.heading, body: s.body, photo_number: pics.findIndex((a) => a.id === s.asset_id) + 1 })), accepted: undefined, unsupported: undefined, checked_key: undefined } : null;
+  const r = await ask(db, { product: product_id, purpose: change ? 'Change page' : 'Write page', model: SONNET, system: PROMPTS.write.replace('STORE_NAME', c.settings.store_name), maxTokens: 6000,
+    schema: obj({ title: str, hook: str, benefits: list(obj({ icon: { type: 'string', enum: ICONS }, text: str })), unit: str, units: str, description: str, bullets: list(obj({ bold: str, text: str })), pitch_2: str, pitch_3: str, compare: obj({ heading: str, theirs: str, rows: list(obj({ what: str, ours: str, theirs: str })) }), sections: list(obj({ heading: str, body: str, photo_number: int })), faqs: list(obj({ q: str, a: str })), seo_title: str, seo_description: str }),
+    content: `Working name: ${c.product.name}\nWHO BUYS: ${c.product.for_gift ? 'someone buying a GIFT for a person they love' : 'someone buying it for THEMSELVES'}\n\nOWNER'S RULES (every page):\n${c.settings.page_rules || 'none'}\n\nOWNER'S NOTES (this page):\n${c.product.page_notes || 'none'}\n\nFACTS (the only things you may claim):\n<page>${factText(c.product)}</page>\n\nIDEAS (buyer problems competitors talk about):\n<page>${probs.join('\n') || 'none'}</page>\n\nRIVAL AD HOOKS (beat these, never copy them):\n<page>${ads.map((a) => a.hook).filter(Boolean).join('\n') || 'none'}</page>\n\nPHOTOS:\n${pics.map((p, i) => `${i + 1}. ${p.shows || p.alt || 'product photo'}`).join('\n')}\n\nSTORE'S OWN PAGES (voice only):\n<page>${own || 'none'}</page>${change ? `\n\nCURRENT PAGE:\n<page>${JSON.stringify(now)}</page>\n\nCHANGE TO MAKE: ${change}` : ''}` });
+  let page: any = { title: r.title, hook: r.hook, benefits: r.benefits.slice(0, 6), bullets: r.bullets.slice(0, 7), pitch_2: r.pitch_2, pitch_3: r.pitch_3, compare: { ...r.compare, rows: r.compare.rows.slice(0, 6) }, unit: r.unit, units: r.units, description: r.description, seo_title: r.seo_title, seo_description: r.seo_description, accepted: old?.accepted || [],
     sections: r.sections.slice(0, 3).map((s: any, i: number) => ({ heading: s.heading, body: s.body, asset_id: (pics[s.photo_number - 1] || pics[i % pics.length]).id })), faqs: r.faqs.slice(0, 4) };
   await step('Checking every claim against the supplier listing', 70);
   page = await verify(c.product, page);
@@ -165,6 +172,55 @@ async function pickUpsells(product_id: string, step: Step) {
   await step('Picking add-ons', 60);
   const r = await ask(db, { product: p.id, purpose: 'Pick upsells', model: HAIKU, system: PROMPTS.upsells, maxTokens: 1000, schema: obj({ picks: list(obj({ number: int, why: str })) }), content: `NEW PRODUCT: ${p.page?.title || p.name}. ${p.page?.description || ''}\n\nCATALOG:\n<page>${all.map((x: any, i: number) => `${i + 1}. ${x.title} ($${x.price})`).join('\n')}</page>` });
   must(await db.from('products').update({ upsells: r.picks.map((k: any) => ({ ...all[k.number - 1], why: k.why.slice(0, 200) })).filter((x: any) => x.id).slice(0, 3) }).eq('id', p.id).select('id'));
+}
+
+async function makeDraft(product_id: string, step: Step) {
+  await step('Checking your page', 4); const c = await context(product_id), p = c.product; if (!p.page) throw new Error('Write the page first.');
+  const page = await verify(p, p.page), checks = checkPage(page, c), stops = checks.filter((x: any) => x.level === 'stop');
+  must(await db.from('products').update({ page, page_checks: checks }).eq('id', p.id).select('id'));
+  if (stops.length) throw new Error(`${stops.length} thing${stops.length > 1 ? 's' : ''} to fix first: ${stops[0].where}: ${stops[0].msg}`);
+  const live = p.status === 'live', picked = c.assets.filter((a) => a.selected), handle = p.shopify_handle || slug(page.title);
+
+  const look = lookFor(p.template_base); if (!look) throw new Error('Pick a page style first.');
+  await step(`Copying your ${look.name} page`, 10); const baseFile = fileFor(look.base), plain = p.template_base === 'store';
+  const tf = await shop.themeFiles(plain ? [baseFile, 'sections/custom-liquid.liquid'] : [baseFile, 'snippets/presela-purchase.liquid']);
+  if (!tf[baseFile]) throw new Error(`Could not find ${look.name} in your live theme.`);
+  if (plain && !('sections/custom-liquid.liquid' in tf)) throw new Error('This theme has no "Custom liquid" section, so the tool cannot build on it.');
+  if (!plain && !tf['snippets/presela-purchase.liquid']?.includes(MARK)) throw new Error('The one-time theme update is not live yet. See Setup.');
+  const suffix = p.template_suffix || `${p.template_base}${MARK}${slug(page.title, 28)}-${p.id.slice(0, 4)}`;
+  if (!p.shopify_product_id) { const d = await shop.gql(shop.Q.byHandle, { q: `handle:${handle}` }); if (d.products.nodes.some((x: any) => x.handle === handle)) throw new Error(`You already have a product called "${page.title}". Change the title a little.`); }
+  const old = await gh.readTemplate(suffix); if (old && !p.template_suffix) throw new Error('A page file with this name already exists. Change the title a little.');
+
+  let k = 0;
+  for (const a of picked) {
+    k++; if (a.shopify_file_id) continue; await step(`Copying ${a.kind === 'video' ? 'video' : 'photo'} ${k} of ${picked.length} to Shopify`, 12 + Math.round(38 * k / picked.length));
+    let file: any = { alt: (a.alt || page.title).slice(0, 500), contentType: 'IMAGE', duplicateResolutionMode: 'APPEND_UUID' };
+    const b = await bytesOf(a, a.kind === 'video' ? 5e7 : 2e7), type = a.kind === 'video' ? (/\.mov/i.test(a.url || a.storage_path) ? 'video/quicktime' : 'video/mp4') : imageType(b); if (!type) throw new Error(`Photo ${k} is a file type Shopify can't use. Unpick it.`);
+    const filename = `${handle}-${k}.${({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'video/quicktime': 'mov' } as any)[type]}`;
+    const st = await shop.gql(shop.Q.staged, { input: [{ resource: a.kind === 'video' ? 'VIDEO' : 'IMAGE', filename, mimeType: type, fileSize: String(b.length), httpMethod: 'POST' }] }), tg = st.stagedUploadsCreate.stagedTargets[0];
+    const form = new FormData(); for (const q of tg.parameters) form.append(q.name, q.value); form.append('file', new Blob([b], { type }), filename);
+    const up = await fetch(tg.url, { method: 'POST', body: form, signal: AbortSignal.timeout(90000) }); await up.body?.cancel(); if (!up.ok) throw new Error('Shopify did not take one of the files. Try again.');
+    file = { ...file, originalSource: tg.resourceUrl, filename, ...(a.kind === 'video' ? { contentType: 'VIDEO' } : {}) };
+    const id = (await shop.gql(shop.Q.fileCreate, { files: [file] })).fileCreate.files[0].id; a.shopify_file_id = id; must(await db.from('assets').update({ shopify_file_id: id }).eq('id', a.id).select('id'));
+  }
+  await step('Waiting for Shopify to finish the files', 55);
+  let nodes: any[]; try { nodes = await shop.waitFiles(picked.map((a) => a.shopify_file_id), undefined); } catch (e) { for (const id of (e as any).failed || []) await db.from('assets').update({ shopify_file_id: null }).eq('shopify_file_id', id).eq('product_id', p.id); throw e; }
+  const images: Record<string, string> = {}; for (const a of picked) { const url = nodes.find((x) => x.id === a.shopify_file_id)?.image?.url; if (url) { images[a.id] = decodeURIComponent(new URL(url).pathname.split('/').pop()!); must(await db.from('assets').update({ shopify_url: url, shopify_name: images[a.id] }).eq('id', a.id).select('id')); } }
+
+  await step("Making this product's own page", 70);
+  const base = JSON.parse(stripHeader(tf[baseFile])); let keepCount: string | undefined;
+  if (old) try { const o = JSON.parse(stripHeader(old.text)).sections.main.blocks['product-details'].blocks; keepCount = (Object.values(o) as any[]).find((x) => x.type === 'presela-hourly-purchases')?.settings.count; } catch { /* start at 0 */ }
+  const text = JSON.stringify(buildTemplate(base, { look: p.template_base, page, settings: c.settings, reviews: c.reviews, images, keepCount, options: optionsFor(c.settings, p) }), null, 2);
+  must(await db.from('products').update({ template_suffix: suffix }).eq('id', p.id).select('id'));
+  const commit = old && stripHeader(old.text).trim() === text.trim() ? p.theme_commit : await gh.saveTemplate(suffix, text, page.title, old?.sha);
+  await step('Waiting for your theme to update', 78);
+  const f = `templates/product.${suffix}.json`; let there = false; for (let i = 0; i < 25 && !there; i++) { const x = (await shop.themeFiles([f]))[f]; there = !!x && x.includes('pt_story_1'); if (!there) await new Promise((r) => setTimeout(r, 3000)); }
+  if (!there) throw new Error('GitHub saved the page, but Shopify has not picked it up yet. Try again in a minute.');
+
+  await step(live ? 'Updating the product' : 'Making the draft product', 88);
+  const input = productInput({ product: p, page, handle, suffix, live, vendor: c.settings.store_name, tags: [...(c.settings.product_tags || []).filter((t: string) => p.free_gift !== false || !/free.?gift/i.test(t)), ...look.tags], files: picked.map((a) => ({ id: a.shopify_file_id })) });
+  const made = (await shop.gql(shop.Q.productSet, { input, identifier: p.shopify_product_id ? { id: p.shopify_product_id } : null })).productSet.product;
+  must(await db.from('products').update({ shopify_product_id: made.id, shopify_handle: made.handle, theme_commit: commit, status: live ? 'live' : 'draft', checklist: { ...p.checklist, product_page: true }, photo_url: Object.keys(images).length ? nodes.find((x) => x.image)?.image.url : p.photo_url }).eq('id', p.id).select('id'));
 }
 
 const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
@@ -185,11 +241,11 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
   },
 
   // Paste links once. Everything after this runs by itself until the page is ready for you to check.
-  async start_auto({ name, links, look, for_gift, free_gift }, jwt) {
+  async start_auto({ name, links, look, for_gift, free_gift, auto_draft }, jwt) {
     const list = (Array.isArray(links) ? links : []).slice(0, 8).map((l: any) => { const url = safeUrl(l.url).href; return { url, kind: ['supplier', 'competitor', 'kalodata'].includes(l.kind) ? l.kind : kindOf(url) }; });
     if (!list.length) throw new Say('Paste at least one link.'); const given = String(name || '').trim().slice(0, 120);
     const set: any = must(await db.from('settings').select('default_look').single()), base = lookFor(look) ? look : set.default_look;
-    const p: any = must(await db.from('products').insert({ name: given || 'New product', name_auto: !given, template_base: base, for_gift: for_gift === true, free_gift: free_gift !== false, auto: true }).select('id').single());
+    const p: any = must(await db.from('products').insert({ name: given || 'New product', name_auto: !given, template_base: base, for_gift: for_gift === true, free_gift: free_gift !== false, auto_draft: auto_draft === true, auto: true }).select('id').single());
     must(await db.from('sources').insert(list.map((l: any) => ({ product_id: p.id, kind: l.kind, url: l.url, domain: domainOf(l.url), method: 'link', status: 'queued' }))).select('id'));
     await actions.auto_next({ product_id: p.id }, jwt); return { product_id: p.id };
   },
@@ -199,7 +255,7 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
   // One step at a time. Each step starts the next one, so nothing runs too long.
   async auto_next({ product_id }, jwt) {
     if (!isId(product_id)) throw new Say('Pick a product first.');
-    const { product: p, assets, settings } = await context(product_id); if (!p.auto) return { done: true };
+    const { product: p, assets, settings, permissions } = await context(product_id); if (!p.auto) return { done: true };
     const stop = async (note: string) => { await db.from('products').update({ auto: false, auto_note: note }).eq('id', p.id); return { done: true }; };
     if (p.auto_steps >= 20) return stop('Autopilot stopped after too many tries.');
     await db.from('products').update({ auto_steps: p.auto_steps + 1 }).eq('id', p.id);
@@ -213,9 +269,13 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
       if (!assets.some((a) => a.origin !== 'competitor' && a.kind === 'image')) return stop('No supplier photos found. Add your own on the Photos tab.');
       return startJob(p.id, 'check_images', async (step) => { if (!(await checkPhotos(p.id, step, true))) throw new Error('No clean photos found. Pick some on the Photos tab.'); }, then);
     }
-    if (p.price_1 === null) { const rival = Math.min(...src.filter((s) => s.kind === 'competitor').map((s) => Number(s.found?.price)).filter((x) => x > 0)); const best = suggestPrices(p, settings, isFinite(rival) ? rival : null); if (best) must(await db.from('products').update(best).eq('id', p.id).select('id')); }
+    if (p.price_1 === null) { const rival = Math.min(...src.filter((s) => s.kind === 'competitor').map((s) => Number(s.found?.price)).filter((x) => x > 0)); const best: any = suggestPrices(p, settings, isFinite(rival) ? rival : null); if (best) { for (const q of [2, 3]) if (p['compare_' + q] === null) best['compare_' + q] = packOld(best.price_1, q, best['price_' + q]); must(await db.from('products').update(best).eq('id', p.id).select('id')); } }
     if (!p.page) return startJob(p.id, 'write', (step) => writePage(p.id, step), then);
     if (!p.upsells && Deno.env.get('SHOPIFY_CLIENT_ID') && Deno.env.get('SHOPIFY_CLIENT_SECRET')) return startJob(p.id, 'upsells', (step) => pickUpsells(p.id, step), async () => { await db.from('products').update({ upsells: [] }).eq('id', p.id).is('upsells', null); await go(); });
+    if (p.auto_draft && !p.shopify_product_id) {
+      const page = await verify(p, p.page), stops = checkPage(page, { product: p, assets, settings, permissions }).filter((x: any) => x.level === 'stop'); if (stops.length) return stop(`Your page is ready, but fix this before the draft. ${stops[0].where}: ${stops[0].msg}`);
+      return startJob(p.id, 'draft', (step) => makeDraft(p.id, step), async (ok, why) => { await stop(ok ? 'Your draft is ready in Shopify. Look it over, then approve it.' : why || 'The draft did not finish.'); });
+    }
     return stop('Your page is ready. Check it, then send it to Shopify.');
   },
 
@@ -241,6 +301,12 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     return startJob(product_id, 'check_images', async (step) => { await checkPhotos(product_id, step, false); });
   },
 
+  async change_page({ product_id, change }) {
+    if (!isId(product_id)) throw new Say('Pick a product first.'); const text = String(change || '').trim().slice(0, 1500); if (text.length < 4) throw new Say('Say what you want changed.');
+    const c = await context(product_id); if (!c.product.page) throw new Say('Write the page first.'); if (!c.assets.some((a) => a.selected && a.kind === 'image')) throw new Say('Pick your photos first.');
+    return startJob(product_id, 'write', (step) => writePage(product_id, step, text));
+  },
+
   async write_page({ product_id }) {
     if (!isId(product_id)) throw new Say('Pick a product first.'); const c = await context(product_id);
     if (!c.product.facts?.length) throw new Say('Add the supplier listing first, so the page only says true things.');
@@ -258,54 +324,7 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
   async build_draft({ product_id, confirm }) {
     if (!isId(product_id)) throw new Say('Pick a product first.'); if (confirm !== true) throw new Say('Click yes first.');
     const first = await context(product_id); if (first.product.status === 'killed') throw new Say('This product was killed. Bring it back first.');
-    return startJob(product_id, 'draft', async (step) => {
-      await step('Checking your page', 4); const c = await context(product_id), p = c.product; if (!p.page) throw new Error('Write the page first.');
-      const page = await verify(p, p.page), checks = checkPage(page, c), stops = checks.filter((x: any) => x.level === 'stop');
-      must(await db.from('products').update({ page, page_checks: checks }).eq('id', p.id).select('id'));
-      if (stops.length) throw new Error(`${stops.length} thing${stops.length > 1 ? 's' : ''} to fix first: ${stops[0].where}: ${stops[0].msg}`);
-      const live = p.status === 'live', picked = c.assets.filter((a) => a.selected), handle = p.shopify_handle || slug(page.title);
-
-      const look = lookFor(p.template_base); if (!look) throw new Error('Pick a page style first.');
-      await step(`Copying your ${look.name} page`, 10); const baseFile = fileFor(look.base), plain = p.template_base === 'store';
-      const tf = await shop.themeFiles(plain ? [baseFile, 'sections/custom-liquid.liquid'] : [baseFile, 'snippets/presela-purchase.liquid']);
-      if (!tf[baseFile]) throw new Error(`Could not find ${look.name} in your live theme.`);
-      if (plain && !('sections/custom-liquid.liquid' in tf)) throw new Error('This theme has no "Custom liquid" section, so the tool cannot build on it.');
-      if (!plain && !tf['snippets/presela-purchase.liquid']?.includes(MARK)) throw new Error('The one-time theme update is not live yet. See Setup.');
-      const suffix = p.template_suffix || `${p.template_base}${MARK}${slug(page.title, 28)}-${p.id.slice(0, 4)}`;
-      if (!p.shopify_product_id) { const d = await shop.gql(shop.Q.byHandle, { q: `handle:${handle}` }); if (d.products.nodes.some((x: any) => x.handle === handle)) throw new Error(`You already have a product called "${page.title}". Change the title a little.`); }
-      const old = await gh.readTemplate(suffix); if (old && !p.template_suffix) throw new Error('A page file with this name already exists. Change the title a little.');
-
-      let k = 0;
-      for (const a of picked) {
-        k++; if (a.shopify_file_id) continue; await step(`Copying ${a.kind === 'video' ? 'video' : 'photo'} ${k} of ${picked.length} to Shopify`, 12 + Math.round(38 * k / picked.length));
-        let file: any = { alt: (a.alt || page.title).slice(0, 500), contentType: 'IMAGE', duplicateResolutionMode: 'APPEND_UUID' };
-        const b = await bytesOf(a, a.kind === 'video' ? 5e7 : 2e7), type = a.kind === 'video' ? (/\.mov/i.test(a.url || a.storage_path) ? 'video/quicktime' : 'video/mp4') : imageType(b); if (!type) throw new Error(`Photo ${k} is a file type Shopify can't use. Unpick it.`);
-        const filename = `${handle}-${k}.${({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'video/quicktime': 'mov' } as any)[type]}`;
-        const st = await shop.gql(shop.Q.staged, { input: [{ resource: a.kind === 'video' ? 'VIDEO' : 'IMAGE', filename, mimeType: type, fileSize: String(b.length), httpMethod: 'POST' }] }), tg = st.stagedUploadsCreate.stagedTargets[0];
-        const form = new FormData(); for (const q of tg.parameters) form.append(q.name, q.value); form.append('file', new Blob([b], { type }), filename);
-        const up = await fetch(tg.url, { method: 'POST', body: form, signal: AbortSignal.timeout(90000) }); await up.body?.cancel(); if (!up.ok) throw new Error('Shopify did not take one of the files. Try again.');
-        file = { ...file, originalSource: tg.resourceUrl, filename, ...(a.kind === 'video' ? { contentType: 'VIDEO' } : {}) };
-        const id = (await shop.gql(shop.Q.fileCreate, { files: [file] })).fileCreate.files[0].id; a.shopify_file_id = id; must(await db.from('assets').update({ shopify_file_id: id }).eq('id', a.id).select('id'));
-      }
-      await step('Waiting for Shopify to finish the files', 55);
-      let nodes: any[]; try { nodes = await shop.waitFiles(picked.map((a) => a.shopify_file_id), undefined); } catch (e) { for (const id of (e as any).failed || []) await db.from('assets').update({ shopify_file_id: null }).eq('shopify_file_id', id).eq('product_id', p.id); throw e; }
-      const images: Record<string, string> = {}; for (const a of picked) { const url = nodes.find((x) => x.id === a.shopify_file_id)?.image?.url; if (url) { images[a.id] = decodeURIComponent(new URL(url).pathname.split('/').pop()!); must(await db.from('assets').update({ shopify_url: url, shopify_name: images[a.id] }).eq('id', a.id).select('id')); } }
-
-      await step("Making this product's own page", 70);
-      const base = JSON.parse(stripHeader(tf[baseFile])); let keepCount: string | undefined;
-      if (old) try { const o = JSON.parse(stripHeader(old.text)).sections.main.blocks['product-details'].blocks; keepCount = (Object.values(o) as any[]).find((x) => x.type === 'presela-hourly-purchases')?.settings.count; } catch { /* start at 0 */ }
-      const text = JSON.stringify(buildTemplate(base, { look: p.template_base, page, settings: c.settings, reviews: c.reviews, images, keepCount }), null, 2);
-      must(await db.from('products').update({ template_suffix: suffix }).eq('id', p.id).select('id'));
-      const commit = old && stripHeader(old.text).trim() === text.trim() ? p.theme_commit : await gh.saveTemplate(suffix, text, page.title, old?.sha);
-      await step('Waiting for your theme to update', 78);
-      const f = `templates/product.${suffix}.json`; let there = false; for (let i = 0; i < 25 && !there; i++) { const x = (await shop.themeFiles([f]))[f]; there = !!x && x.includes('pt_story_1'); if (!there) await new Promise((r) => setTimeout(r, 3000)); }
-      if (!there) throw new Error('GitHub saved the page, but Shopify has not picked it up yet. Try again in a minute.');
-
-      await step(live ? 'Updating the product' : 'Making the draft product', 88);
-      const input = productInput({ product: p, page, handle, suffix, live, vendor: c.settings.store_name, tags: [...(c.settings.product_tags || []).filter((t: string) => p.free_gift !== false || !/free.?gift/i.test(t)), ...look.tags], files: picked.map((a) => ({ id: a.shopify_file_id })) });
-      const made = (await shop.gql(shop.Q.productSet, { input, identifier: p.shopify_product_id ? { id: p.shopify_product_id } : null })).productSet.product;
-      must(await db.from('products').update({ shopify_product_id: made.id, shopify_handle: made.handle, theme_commit: commit, status: live ? 'live' : 'draft', checklist: { ...p.checklist, product_page: true }, photo_url: Object.keys(images).length ? nodes.find((x) => x.image)?.image.url : p.photo_url }).eq('id', p.id).select('id'));
-    });
+    return startJob(product_id, 'draft', (step) => makeDraft(product_id, step));
   },
 
   async approve({ product_id, confirm }) {
