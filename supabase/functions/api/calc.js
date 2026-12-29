@@ -23,21 +23,43 @@ export function order(price, cost, s) {
 export const profitAt = (o, cpa) => (o ? round2(o.breakevenCpa - cpa) : null);
 export const ends95 = (v) => n(v) !== null && Math.round(n(v) * 100) % 100 === 95;
 
-export function verdict(p) {
-  const cost = landedCost(p), price = n(p.price_1), ads = n(p.active_ads), days = n(p.longest_ad_days);
-  const r = (label, ok, note) => ({ label, ok, note });
-  const must = [
-    r('Sells under $35', price === null ? null : price < 35, price === null ? 'Add a price' : '$' + price.toFixed(2)),
-    r('Costs under $15', cost === null ? null : !p.cost_is_regular_price ? null : cost < 15,
-      cost === null ? 'Add the supplier cost' : !p.cost_is_regular_price ? 'Confirm it is the normal price, not a deal' : '$' + cost.toFixed(2) + (cost <= 10 ? ' (great)' : cost < 15 ? ' (ok, $7-10 is better)' : '')),
-    r('Makes sense for buyers 35+', p.fits_35 ?? null, p.fits_35 == null ? 'Your call' : ''),
-    r('Under 250 active ads', ads === null ? null : ads < 250 || p.can_undercut === true, ads === null ? 'Check the Ad Library' : ads + ' ads' + (ads >= 250 && p.can_undercut ? ', but you can undercut' : '')),
-    r('Ads running 30+ days', days === null ? null : days >= 30, days === null ? 'Check the Ad Library' : days + ' days'),
-  ];
-  const bonus = [r('No sizes', p.no_sizes ?? null, ''), r('Easy upsell', p.easy_upsell ?? null, ''), r('Sells all year', p.all_year ?? null, '')];
-  const result = must.some((x) => x.ok === false) ? 'Fail' : must.some((x) => x.ok === null) ? 'Need info' : 'Pass';
-  return { result, must, bonus };
+/** The cheapest store the research found, and if you can go under it and still have room for ads. Your own answer always wins. */
+export function undercut(p, s) {
+  if (typeof p.can_undercut === 'boolean') return { ok: p.can_undercut, note: 'Your answer.', by: 'you' };
+  const l = (p.research?.rivals || []).filter((r) => r.same !== false && n(r.price) > 0).sort((a, b) => a.price - b.price), low = l[0]; if (!low) return { ok: null, note: 'No store prices found yet.' };
+  const mine = n(p.price_1), at = mine !== null && mine < low.price ? mine : to95(low.price - 1), o = s ? order(at, landedCost(p), s) : null, from = `The cheapest store found is ${low.site} at $${Number(low.price).toFixed(2)}.`;
+  if (!o) return { ok: null, note: `${from} Add your cost to see if you can beat it.` };
+  const ok = at < low.price && at < 35 && o.breakevenCpa >= 10;
+  return { ok, note: `${from} At $${at.toFixed(2)} you break even at $${o.breakevenCpa.toFixed(2)} a sale${ok ? '.' : ', which is too little room for ads.'}`, by: 'tool', at };
 }
+/** The Facebook checklist. All 5 must-haves have to be yes. next: what would answer it. s: settings, for the money part. */
+export function verdict(p, s = null) {
+  const cost = landedCost(p), price = n(p.price_1), ads = n(p.active_ads), days = n(p.longest_ad_days), sure = !!p.cost_is_regular_price;
+  const r = (id, label, ok, note, next = null, by = null) => ({ id, label, ok, note, next, by });
+  const judged = (id, label) => { const ai = p.research?.criteria?.[id]; return typeof p[id] === 'boolean' ? r(id, label, p[id], ai && ai.ok === p[id] ? ai.why : 'Set on this product.', null, 'you') : ai ? r(id, label, ai.ok, ai.why, null, 'tool') : r(id, label, null, 'Answered by the research.', 'research'); };
+  const beat = undercut(p, s), money = cost === null ? '' : `$${cost.toFixed(2)}`;
+  const must = [
+    r('price', 'Sells for under $35', price === null ? null : price < 35, price === null ? 'Add your price.' : `Your price is $${price.toFixed(2)}.`, price === null ? 'price' : null),
+    r('cost', 'Costs under $15 to source', cost === null ? null : cost >= 15 ? false : sure ? true : null, cost === null ? 'Add what it costs you.' : cost >= 15 ? `${money} is too much.` : !sure ? `The listing says ${money}. Is that the normal price, not a deal?` : `${money}. ${cost <= 10 ? 'Great, right in your $7 to $10 range or under it.' : 'OK, but $7 to $10 is better.'}`, cost === null ? 'cost' : cost < 15 && !sure ? 'confirm' : null),
+    judged('fits_35', 'Makes sense for buyers 35+'),
+    r('ads', 'Under 250 active ads', ads === null ? null : ads < 250 ? true : beat.ok, ads === null ? 'Count them in the Ad Library.' : ads < 250 ? `${ads} active ads.` : beat.ok ? `${ads} ads, but you can beat everyone on price. ${beat.note}` : `${ads} ads. That only works if you can beat everyone on price. ${beat.note}`, ads === null ? 'library' : ads >= 250 ? 'undercut' : null),
+    r('days', 'Ads running for 30+ days', days === null ? null : days >= 30, days === null ? 'Check the Ad Library.' : `The longest one has run ${days} days.`, days === null ? 'library' : null),
+  ];
+  const bonus = [judged('no_sizes', 'No sizes'), judged('easy_upsell', 'Easy to upsell'), judged('all_year', 'Sells all year')];
+  const bad = must.filter((x) => x.ok === false), open = must.filter((x) => x.ok === null), yes = (l) => l.filter((x) => x.ok === true).length, result = bad.length ? 'Fail' : open.length ? 'Need info' : 'Pass';
+  return { result, must, bonus, beat, score: yes(must), extra: yes(bonus),
+    title: result === 'Pass' ? 'Yes. It fits your rules, so test it' : result === 'Fail' ? `No. It fails ${bad.length} must-have${bad.length > 1 ? 's' : ''}` : `${open.length} must-have${open.length > 1 ? 's' : ''} still need${open.length > 1 ? '' : 's'} an answer` };
+}
+/** The cheapest competitor price, only from stores that sell the same thing. */
+export const lowestRival = (p, sources) => { const no = new Set((p.research?.rivals || []).filter((r) => r.same === false).map((r) => r.source_id)), l = sources.filter((x) => x.kind === 'competitor' && !no.has(x.id)).map((x) => Number(x.found?.price)).filter((x) => x > 0); return l.length ? Math.min(...l) : null; };
+/** Two links to the same product, even when one has tracking bits or another country's address. */
+export function sameLink(a, b) {
+  try { const x = new URL(a), y = new URL(b), site = (u) => u.hostname.replace(/^www\./, '').split('.').slice(-2)[0], id = (u) => (u.pathname.match(/\d{9,}/) || (u.searchParams.get('id') || '').match(/^\d{6,}$/) || [])[0], p = (u) => u.pathname.replace(/\/$/, '');
+    return site(x) === site(y) && (id(x) || id(y) ? id(x) === id(y) : p(x) === p(y)); } catch { return false; }
+}
+/** Sites that turn servers away. The owner reads these with the Grab button. */
+export const needsGrab = (url) => /(^|\.)(aliexpress|temu|alibaba|1688|dhgate|kalodata)\.(com|us)$/.test((() => { try { return new URL(url).hostname; } catch { return ''; } })());
+export const isAdLibrary = (url) => /facebook\.com\/ads\/library/i.test(url || '');
 
 // Turn copied Ad Library text into ads. Dates and counts are read exactly, never guessed.
 export function parseAdLibrary(text, today = new Date()) {
@@ -67,14 +89,14 @@ export function kindOf(url) {
 export const findLinks = (text) => [...new Set((String(text || '').match(/https?:\/\/[^\s<>"']+/gi) || []).map((u) => u.replace(/[),.;]+$/, '')))].slice(0, 8);
 
 export const to95 = (v) => Math.max(4.95, round2(Math.round(v - 0.95) + 0.95));
-// Starting prices: Buy 1 leaves room for about a $13 ad cost, unless a competitor is already cheaper.
+// Starting prices: Buy 1 leaves room for about a $13 ad cost, unless a competitor is already cheaper. It never goes so low that less than about $10 is left for ads.
 export function suggestPrices(p, s, rival) {
   const c1 = landedCost(p); if (c1 === null) return null;
   const extra = Number(s.shipping_income) + Number(s.protection_price) * Number(s.protection_rate), keep = 1 - Number(s.card_fee_pct) / 100;
   const need = (cost, left) => (cost + left + Number(s.card_fee_fixed)) / keep - extra;
   const up = (v) => { let x = to95(v); while (x < v - 0.3) x = round2(x + 1); return x; };
   let one = Math.max(9.95, up(need(c1, 13)));
-  if (n(rival) !== null && rival > need(c1, 5) && rival < one) one = to95(rival - 0.5);
+  if (n(rival) !== null && rival > need(c1, 10) + 0.5 && rival < one) one = to95(rival - 0.5);
   const gain = (price, qty) => order(price, costFor(p, qty), s).breakevenCpa;
   let two = to95(one * 1.75), three = to95(one * 2.4);
   while (gain(two, 2) < gain(one, 1) + 2 && two < one * 2 - 1) two = round2(two + 1);

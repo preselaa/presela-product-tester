@@ -36,6 +36,25 @@ export async function ask(db, { product, purpose, model, system, content, schema
   if (d.stop_reason === 'refusal') throw new Error('Claude would not write this one.');
   try { return JSON.parse(d.content.filter((c) => c.type === 'text').map((c) => c.text).join('')); } catch { throw new Error('Claude sent a broken answer. Try again.'); }
 }
+/** Lets Claude search the web. Gives back its notes and every page the search really returned, so a link can never be made up. */
+export async function search(db, { product, purpose, system, content, uses = 3, blocked = [] }) {
+  const key = myKey(); if (!key) throw new Error('Your Claude key is missing in Supabase secrets.');
+  const { data: hold, error } = await db.rpc('reserve_ai', { p_product: product, p_purpose: purpose, p_model: HAIKU, p_max: cost(HAIKU, 150000, 4000) + uses * 0.01 });
+  if (error) throw new Error(error.message.replace(/^.*?CAP: /, ''));
+  const messages = [{ role: 'user', content }], out = { text: '', results: [] }; let i = 0, o = 0, n = 0, usd = 0;
+  const settle = () => db.from('ai_usage').update({ cost_usd: usd + n * 0.01, input_tokens: i, output_tokens: o, settled: true }).eq('id', hold);
+  try {
+    for (let turn = 0; turn < 3; turn++) {
+      const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', signal: AbortSignal.timeout(100000), headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+        body: JSON.stringify({ model: HAIKU, max_tokens: 4000, system, messages, tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: uses, blocked_domains: blocked, user_location: { type: 'approximate', country: 'US' } }] }) });
+      if (!r.ok) { const e = await r.json().catch(() => ({})); console.error('search', r.status, e?.error?.message); throw new Error(/not enabled/i.test(e?.error?.message || '') ? 'Web search is turned off in your Claude account.' : 'The web search did not work.'); }
+      const d = await r.json(), u = d.usage || {}, a = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0), b = u.output_tokens || 0; i += a; o += b; usd += cost(HAIKU, a, b); n += u.server_tool_use?.web_search_requests || 0;
+      for (const c of d.content || []) if (c.type === 'text') out.text += c.text; else if (c.type === 'web_search_tool_result' && Array.isArray(c.content)) for (const x of c.content) if (/^https:/.test(x.url || '') && !out.results.some((y) => y.url === x.url)) out.results.push({ url: x.url, title: String(x.title || '').slice(0, 200) });
+      if (d.stop_reason !== 'pause_turn') break; messages.push({ role: 'assistant', content: d.content });
+    }
+  } finally { await settle(); }
+  return out;
+}
 export const obj = (properties) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 export const list = (items) => ({ type: 'array', items });
 export const str = { type: 'string' }, bool = { type: 'boolean' }, int = { type: 'integer' }, maybe = { anyOf: [{ type: 'number' }, { type: 'null' }] };

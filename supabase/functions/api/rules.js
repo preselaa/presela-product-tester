@@ -1,7 +1,7 @@
 // Every rule the tool follows, in one list. The Rules page shows it, and the engine reads the same list, so what you see is what it does.
 // Your changes are kept in settings.rules as { off: [ids], text: { id: "new words" } }. The words here are the starting point.
 
-/** kind: write, photos, upsells = plan, score = told to Claude, so the words can be changed. check, build = done by code, so they can only be on or off. */
+/** kind: write, photos, upsells = plan, score = told to Claude, so the words can be changed (judge = the criteria report, adcopy = ad ideas). check, build = done by code, so they can only be on or off. */
 export const GROUPS = [
   ['How hard it sells', 'write', [
     ['w_strong', `Use the strongest true words there are. Never water down something the FACTS back up.`],
@@ -72,7 +72,32 @@ export const GROUPS = [
     ['s_proof', `Showing and proving it: do the photos, videos and facts back up the big promises?`, 'Worth 10 points'],
     ['s_clear', `Easy to read: would a senior get it in five seconds?`, 'Worth 10 points'],
     ['s_buy', `Push to buy: does the page make waiting feel like the wrong choice?`, 'Worth 5 points']]],
+  ['Finding out if it is a good product', 'judge', [
+    ['j_35', `fits_35: true when people 35 and older would want it and could use it. False for teen trends, gamer gear and things only young people buy.`],
+    ['j_sizes', `no_sizes: true when one version fits everybody. False when a buyer has to pick a size to fit their body, or measure something first.`],
+    ['j_upsell', `easy_upsell: true when the same buyer would easily want 2 or 3 of them, or there is a cheap add-on that goes with it. Name it in why.`],
+    ['j_year', `all_year: true when it sells in every month. False when it only makes sense in one season or for one holiday.`],
+    ['j_same', `same is true only when the store sells the same kind of product, doing the same job in the same way.`],
+    ['j_openings', `openings: the pains, buyers and doubts the competitors miss, that this product can own.`]]],
+  ['Facebook ads', 'adcopy', [
+    ['a_hooks', `Plan the hooks first. Start from the ADS RUNNING NOW, longest running first. Keep the idea that works and make it hit harder. Never copy their words.`],
+    ['a_problem', `Frame everything around the buyer's own problem. Show one real moment from their life. Don't list benefits.`],
+    ['a_talk', `Write how people talk, in 6th-grade words. Short lines. Each line has to pull them into the next one.`],
+    ['a_doubt', `Answer the biggest doubt with the claim, then the proof from the FACTS, then what it means for them.`],
+    ['a_words', `Use the buyers' own words from COMPLAINTS and REVIEWS when they fit. Never quote someone who is not in REVIEWS.`],
+    ['a_notlike', `Never say "it's like X but Y". No "Today only:" or other short label with a colon. It sounds like AI.`],
+    ['a_three', `Write 3 primary texts that run against each other. Give each one a different angle and a clearly different style. One can be a story, one a fight with the old way, one short and blunt. Be aggressive.`],
+    ['a_open', `Never open a primary text with the price or a deal. The price comes at the very end, right before the link, and it has to feel urgent.`],
+    ['a_emoji', `At most 2 emojis in a primary text. The link line adds its own.`],
+    ['a_banned', `Never say "launch price", "dies tonight" or "tap Shop Now".`],
+    ['a_head', `Headlines are 3 to 7 words with the price built in, like "The $14 Mat Every Guy Needs" or "Stop Losing Bolts. $14."`],
+    ['a_desc', `Descriptions are one short line and never say the price.`],
+    ['a_all', `The words must work with every ad for this product, photo or video.`],
+    ['a_static', `A photo ad shows a real moment, not only the product. Keep it simple with lots of empty space. Never a list with checkmarks.`],
+    ['a_video', `Plan each video shot by shot. Say exactly what we see, what we hear and the words someone says. The first shot shows the problem within 2 seconds.`]]],
   ['How the page is built', 'build', [
+    ['b_search', `Search the web for stores that sell the same thing, and read their pages`, 'Costs about 4 cents a product. Off: it only uses the links you add.'],
+    ['b_ads', `Write ad ideas after the page is done`, 'Costs about 4 cents a product. Off: you can still press the button on the Ads tab.'],
     ['b_plan', `Study the competitors and plan the page before writing it`, 'Off: cheaper, but the page is weaker.'],
     ['b_score', `Score every page out of 100 before it can go live, and rewrite the weak parts when it scores too low`, 'It rewrites up to 2 times and keeps the best one. The score is about the words. It does not predict sales.'],
     ['b_date', `Set the "delivery by" date from your fastest delivery days`, 'Off: it keeps the date setting that is on the template.'],

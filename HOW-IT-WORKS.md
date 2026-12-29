@@ -8,8 +8,8 @@ A private web app that turns a supplier link into a finished Shopify product pag
 
 The normal flow:
 
-1. Paste a supplier link, and competitor or Kalodata links if you have them. Or click the Grab bookmark on the supplier's page.
-2. The app reads the listing, picks photos, sets prices, writes the page, finds add-ons and makes a hidden Shopify draft.
+1. Add a supplier link, and competitor or Kalodata links if you have them. Each link is added on its own with a category. Or click the Grab bookmark on the supplier's page.
+2. The app reads the listing, finds competitors, fills in the criteria report, picks photos, sets prices, writes the page, finds add-ons and makes a hidden Shopify draft.
 3. The owner checks it, changes anything, then clicks Approve. Nothing goes live without that click.
 
 ## 2. The parts
@@ -50,6 +50,8 @@ Browser (GitHub Pages)
 - `shopify.js`: Shopify login and queries.
 - `github.js`: saves template files to the theme repo.
 - `read.js`: opens web pages safely and pulls out text and photos.
+- `compete.js`: competitor search, criteria report and ad ideas.
+- `ads.js`: cleans up ad words and builds the photo ad prompts. Plain code.
 - `calls.js`: Kalodata call, and the call that starts autopilot's next step.
 
 **Other**
@@ -105,6 +107,8 @@ The screen sends `POST /functions/v1/api` with `{ "action": "...", ... }`.
 | `change_page` | Change the page from a typed request, like "make the hook meaner" |
 | `check_page` | Compare every claim to the supplier's facts |
 | `split_reviews` | Cut pasted reviews into single ones. Saves nothing |
+| `research` | Fill in the criteria report again. `search: true` also looks for more competitors |
+| `write_ads` | Write the ad ideas |
 | `find_upsells` | Pick up to 3 add-ons from the store |
 | `build_draft` | Make or update the Shopify draft. Needs `confirm: true` |
 | `approve` | Publish. Needs `confirm: true` |
@@ -113,7 +117,7 @@ The screen sends `POST /functions/v1/api` with `{ "action": "...", ... }`.
 
 **Jobs.** Slow work runs in the background with `EdgeRuntime.waitUntil`. The screen checks the `jobs` table about every 2 seconds. A unique index allows only one running job per product. A job with no update for 3 minutes counts as dead.
 
-**Autopilot.** Each step finishes, then calls the function again for the next one, so no single run is too long. Order: read links, choose photos, set prices, write the page, find add-ons, make the draft. It stops with a plain message if it needs the owner, and gives up after 20 steps. It never publishes.
+**Autopilot.** Each step finishes, then calls the function again for the next one, so no single run is too long. Order: read links, find competitors, read their pages, criteria report, choose photos, set prices, write the page, score it, find add-ons, study buyers, plan ads, make the draft. It stops with a plain message if it needs the owner, and gives up after 40 steps. It never publishes.
 
 ## 7. How a page is written
 
@@ -213,7 +217,7 @@ AliExpress, Temu and Kalodata block servers. Grab is a bookmark that reads the p
 - Colors and sizes. Every product is Buy 1, 2 or 3 of the same thing.
 - Product finder from Kalodata.
 - Competitor ads without the Grab click. Meta's official API leaves out normal US product ads, so this needs a paid service.
-- Ad copy, static ads, Facebook campaigns and results reports.
+- Making the ad pictures and videos, Facebook campaigns and results reports. The app writes the plans and prompts only.
 - Adding products to Reign checkouts.
 - More than one user per install. To sell it, each customer needs their own copy today.
 
@@ -231,3 +235,12 @@ AliExpress, Temu and Kalodata block servers. Grab is a bookmark that reads the p
 - **Page styles.** Any template in the live theme can be added (`templates`, `add_look`). It is tried first. Saved in `settings.extra_looks`. If it has the Universal Pro parts it gets the full copy. If not, it keeps that page and adds simple sections.
 - **Should I run the same ad?** `adPlan` in `calc.js` groups ads that open with the same words and judges days running, copies, stores, active ads, Kalodata sales and breakeven CPA. Plain rules, no AI. The Ad Library and Kalodata are read with the Grab button, because both need the owner's own browser.
 - **Popups** close with the X, Esc, or a click outside.
+
+## Added Dec 29, evening: criteria report, competitor search and ad ideas
+
+- **Add link box.** One link, one category, Add. Links show in a list and can be removed. The category is guessed from the site.
+- **Criteria report.** `verdict(p, settings)` in `calc.js`. Must have: sells under $35, costs under $15 at the normal price, makes sense for 35+, under 250 active ads, ads running 30+ days. Bonus: no sizes, easy upsell, sells all year. Over 250 ads still passes when `undercut()` shows the store can go under the cheapest competitor and still break even at $10 or more a sale. Claude answers the judgment questions (`products.research.criteria`). The owner's own answer always wins. Ad numbers come from the Ad Library through Grab. A fail never stops the page from being built.
+- **Competitor search.** `findRivals` uses Claude's web search (3 searches, about 1 cent each). Links are only taken from the real search results. Up to 3 stores are saved as `sources` with `method: 'found'`, read, and dropped again if they block the tool or sell something else. Their photos are never saved. Buyer complaints are kept with their source.
+- **Ads tab.** `adIdeas` writes 6 hooks first, then 3 primary texts, headlines, descriptions, 4 photo ads and 2 video shot lists, from the ads running now, the competitors and the facts. `finishAds` enforces the owner's ad rules in code: link line, emoji limit, price in every headline, no price in descriptions. Wrong prices and claims with no fact behind them are flagged. "Rated N stars" only goes on a photo ad when real reviews for that product average 4.5 or more.
+- **Grab** goes straight to the right product when the page matches a link that was blocked, and waits if a step is running.
+- New rule groups on the Rules page: "Finding out if it is a good product" and "Facebook ads". `b_search` and `b_ads` turn the automatic runs off.

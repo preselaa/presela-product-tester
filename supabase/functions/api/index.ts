@@ -1,7 +1,7 @@
 // Presela Product Tester engine. Every request must come from the signed-in owner.
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { ask, keyCheck, HAIKU, SONNET, PROMPTS, obj, list, str, bool, int, maybe } from './claude.js';
-import { adCopy, parseAdLibrary, kindOf, packOld, suggestPrices, parseKalodata, fromKalodataApi } from './calc.js';
+import { adCopy, parseAdLibrary, kindOf, lowestRival, sameLink, packOld, suggestPrices, parseKalodata, fromKalodataApi } from './calc.js';
 import { ICONS, LOOKS, MARK, optionsFor, emptySpots, hasOldSamples, typedReviews, fileFor, lookFor, holidayKeys, templateKeys, tryLook, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
 import { isOn, passMark, POINTS, totalScore } from './rules.js';
 import { isSample, samplesOf, samplesOn } from './samples.js';
@@ -10,6 +10,8 @@ import * as gh from './github.js';
 import { kalodata, nextStep } from './calls.js';
 import * as shop from './shopify.js';
 import { reviewGuide } from './research.js';
+import { adIdeas, findRivals, judge } from './compete.js';
+import { adText } from './ads.js';
 
 const URL_ = Deno.env.get('SUPABASE_URL')!, SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, ANON = Deno.env.get('SUPABASE_ANON_KEY')!;
 const db = createClient(URL_, SERVICE, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -55,7 +57,7 @@ const FACTS = obj({ name: str, facts: list(obj({ fact: str, quote: str })), prob
 const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 async function saveFound(source: any, found: { title: string; text: string; images: string[]; videos: string[] }, step: Step) {
-  await step('Reading the product info', 45);
+  await step('Reading the product info', 45); if (source.method === 'found') found = { ...found, images: [], videos: [] }; // photos of stores you did not add are never saved
   const r = await ask(db, { product: source.product_id, purpose: 'Read a listing', model: HAIKU, system: PROMPTS.facts, schema: FACTS, maxTokens: 5000,
     content: `<page>\nTITLE: ${found.title.replace(/<\/?page>/gi, '')}\n${found.text.slice(0, 60000).replace(/<\/?page>/gi, '')}\n</page>\n\nList up to 25 facts. problems = up to 6 buyer problems this product solves, in plain words.` });
   const hay = squash(`${found.title} ${found.text}`); // a "fact" whose quote is not really on the page gets thrown out
@@ -73,7 +75,6 @@ async function saveFound(source: any, found: { title: string; text: string; imag
     patch.facts = all.flatMap((s) => s.found?.facts || []).filter((f) => { const k = squash(f.fact); return !seen.has(k) && seen.add(k); });
     if (p.item_cost === null && r.price > 0) { patch.item_cost = r.price; patch.cost_is_regular_price = false; if (r.shipping !== null && r.shipping >= 0) patch.ship_cost = r.shipping; }
     if (!p.photo_url && found.images[0]) patch.photo_url = found.images[0];
-    if (p.no_sizes === null) patch.no_sizes = !r.has_sizes;
   }
   must(await db.from('products').update(patch).eq('id', p.id).select('id'));
 }
@@ -106,6 +107,7 @@ async function readSource(source: any, x: any, step: Step) {
       found = { title: '', text: r.text, images: [], videos: [] };
     } else {
       await step(`Opening ${source.domain}`, 15); found = await readPage(u);
+      if (found.blocked && source.method === 'found') { await db.from('sources').delete().eq('id', source.id); return; }
       if (found.blocked) { await db.from('sources').update({ status: 'blocked', message: found.why }).eq('id', source.id); throw new Error(`${source.domain} blocked the tool. Open the page and click your Grab button.`); }
     }
     await saveFound(source, found, step);
@@ -206,6 +208,32 @@ async function studyBuyers(product_id: string, again = false) {
   const g = await reviewGuide(db, { p: c.product, settings: c.settings, sources, ads, reviews: c.reviews, old }); must(await db.from('products').update({ review_guide: g }).eq('id', product_id).select('id'));
 }
 
+// Finds stores that sell the same thing and lines their pages up to be read.
+async function searchRivals(product_id: string, step: Step) {
+  await step('Looking for stores that sell this', 25); const { product: p, settings } = await context(product_id), have: any[] = must(await db.from('sources').select('id,domain,method').eq('product_id', product_id).eq('kind', 'competitor'));
+  const r = await findRivals(db, { p, settings, have: have.map((x) => x.domain) });
+  if (r.stores.length) must(await db.from('sources').insert(r.stores.map((x) => ({ product_id, kind: 'competitor', url: x.url, domain: x.site, title: x.title, method: 'found', status: 'queued' }))).select('id'));
+  must(await db.from('products').update({ research: { ...(p.research || {}), searched_at: new Date().toISOString(), search_failed: null, found: r.stores, complaints: r.complaints } }).eq('id', product_id).select('id'));
+}
+// Fills in the criteria report. Stores that turn out to sell something else are dropped again.
+async function judgeProduct(product_id: string, step: Step) {
+  const queued: any[] = must(await db.from('sources').select('*').eq('product_id', product_id).eq('method', 'found').eq('status', 'queued'));
+  if (queued.length) { await step('Reading their pages', 20); await Promise.all(queued.map(async (s) => { await db.from('sources').update({ status: 'reading' }).eq('id', s.id); await readSource(s, {}, async () => {}).catch((e) => console.error('found', s.domain, e.message)); })); }
+  await step('Checking it against your criteria', 60); const { product: p, settings } = await context(product_id);
+  const sources: any[] = must(await db.from('sources').select('*').eq('product_id', product_id).eq('kind', 'competitor').eq('status', 'done').order('created_at').limit(6)), ads: any[] = must(await db.from('ads').select('*').eq('product_id', product_id));
+  const r = await judge(db, { p, settings, sources, ads }), drop = r.rivals.filter((x: any) => x.same === false && !x.added).map((x: any) => x.source_id);
+  if (drop.length) await db.from('sources').delete().in('id', drop); await db.from('sources').delete().eq('product_id', product_id).eq('method', 'found').eq('status', 'error');
+  must(await db.from('products').update({ research: { ...(p.research || {}), ...r, rivals: r.rivals.filter((x: any) => !drop.includes(x.source_id)), judge_failed: null, ads_read: ads.length, tiktok_read: !!p.tiktok } }).eq('id', product_id).select('id'));
+}
+async function writeAds(product_id: string, step: Step) {
+  await step('Studying the ads and writing yours', 25); const { product: p, settings, reviews } = await context(product_id), ads: any[] = must(await db.from('ads').select('*').eq('product_id', product_id));
+  if (!p.facts?.length) throw new Error('Add the supplier listing first, so the ads only say true things.'); if (p.price_1 === null) throw new Error('Add your price first.');
+  let link = '[your product link]'; if (p.shopify_handle) try { const d = await shop.gql('{ shop{ primaryDomain{ host } } }'); link = `https://${d.shop.primaryDomain.host}/products/${p.shopify_handle}`; } catch (e) { console.error('shop link', e); }
+  const a: any = await adIdeas(db, { p, settings, ads, reviews, link }); await step('Checking every claim', 80);
+  const words = adText(a), body = squash(words), r = await ask(db, { product: p.id, purpose: 'Check ad claims', model: HAIKU, system: PROMPTS.verify, maxTokens: 2000, schema: obj({ unsupported: list(obj({ text: str, why: str })) }), content: `FACTS from the supplier listing:\n<page>${factText(p)}\nOur prices: ${[1, 2, 3].map((q) => p['price_' + q]).filter(Boolean).join(', ')}</page>\n\nPAGE:\n${words}` }).catch((e: Error) => { console.error('ad claims', e.message); return null; });
+  must(await db.from('products').update({ ad_ideas: { ...a, checked: !!r, unsupported: (r?.unsupported || []).filter((u: any) => body.includes(squash(u.text))).slice(0, 10) } }).eq('id', product_id).select('id'));
+}
+
 async function pickUpsells(product_id: string, step: Step) {
   await step('Looking through your store', 30); const p: any = must(await db.from('products').select('*').eq('id', product_id).single());
   const all = (await shop.gql(shop.Q.catalog)).products.nodes.map((x: any) => ({ id: x.id, title: x.title, handle: x.handle, price: Number(x.priceRangeV2.minVariantPrice.amount), image: x.featuredMedia?.preview?.image?.url || null })).filter((x: any) => x.price > 0 && x.id !== p.shopify_product_id && !/shipping protection|membership|\btest\b/i.test(x.title));
@@ -303,23 +331,27 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     if (!isId(product_id)) throw new Say('Pick a product first.');
     const { product: p, assets, settings, permissions } = await context(product_id); if (!p.auto) return { done: true };
     const stop = async (note: string) => { await db.from('products').update({ auto: false, auto_note: note }).eq('id', p.id); return { done: true }; };
-    if (p.auto_steps >= 26) return stop('Autopilot stopped after too many tries.');
+    if (p.auto_steps >= 40) return stop('Autopilot stopped after too many tries.');
     await db.from('products').update({ auto_steps: p.auto_steps + 1 }).eq('id', p.id);
     const go = () => nextStep(jwt, p.id);
     const then = async (ok: boolean, why?: string) => ok ? go() : stop(why || 'Autopilot stopped.');
     const src: any[] = must(await db.from('sources').select('*').eq('product_id', p.id).order('created_at'));
     const next = src.find((s) => s.status === 'queued' && s.kind === 'supplier') || src.find((s) => s.status === 'queued');
-    if (next) { await db.from('sources').update({ status: 'reading' }).eq('id', next.id); return startJob(p.id, 'read', (step) => readSource(next, {}, step), (ok, why) => (ok || next.kind !== 'supplier' ? go() : then(false, why))); }
-    if (!p.page && !src.some((s) => s.kind === 'supplier' && s.status === 'done')) return stop('Add the supplier listing. Your page can only say what the supplier says.');
+    if (next) { await db.from('sources').update({ status: 'reading' }).eq('id', next.id); return startJob(p.id, 'read', (step) => readSource(next, {}, step), () => go()); } // one blocked link never holds up the others
+    if (!p.page && !src.some((s) => s.kind === 'supplier' && s.status === 'done')) { const bad = src.find((s) => s.kind === 'supplier' && ['blocked', 'error'].includes(s.status)); return stop(bad ? `Your turn. ${bad.domain} ${bad.status === 'blocked' ? 'blocks tools, so open it and click your Grab button' : 'did not load. Try your Grab button'}. The rest runs by itself after that.` : 'Add the supplier listing. Your page can only say what the supplier says.'); }
+    const rs = p.research || {}, note = (k: string, why?: string) => db.from('products').update({ research: { ...rs, [k]: why || 'It did not finish.', ...(k === 'search_failed' ? { searched_at: new Date().toISOString() } : {}) } }).eq('id', p.id);
+    if (!p.page && isOn(settings, 'b_search') && !rs.searched_at) return startJob(p.id, 'find', (step) => searchRivals(p.id, step), async (ok, why) => { if (!ok) await note('search_failed', why); await go(); });
+    if (!rs.judged_at && !rs.judge_failed && p.facts?.length) return startJob(p.id, 'judge', (step) => judgeProduct(p.id, step), async (ok, why) => { if (!ok) await note('judge_failed', why); await go(); });
     if (!assets.some((a) => a.selected && a.kind === 'image')) {
       if (!assets.some((a) => a.origin !== 'competitor' && a.kind === 'image')) return stop('No supplier photos found. Add your own on the Photos tab.');
       return startJob(p.id, 'check_images', async (step) => { if (!(await checkPhotos(p.id, step, true))) throw new Error('No clean photos found. Pick some on the Photos tab.'); }, then);
     }
-    if (p.price_1 === null) { const rival = Math.min(...src.filter((s) => s.kind === 'competitor').map((s) => Number(s.found?.price)).filter((x) => x > 0)); const best: any = suggestPrices(p, settings, isFinite(rival) ? rival : null); if (best) { for (const q of [2, 3]) if (p['compare_' + q] === null) best['compare_' + q] = packOld(best.price_1, q, best['price_' + q]); must(await db.from('products').update(best).eq('id', p.id).select('id')); } }
+    if (p.price_1 === null) { const best: any = suggestPrices(p, settings, lowestRival(p, src)); if (best) { for (const q of [2, 3]) if (p['compare_' + q] === null) best['compare_' + q] = packOld(best.price_1, q, best['price_' + q]); must(await db.from('products').update(best).eq('id', p.id).select('id')); } }
     if (!p.page) return startJob(p.id, 'write', (step) => writePage(p.id, step), then);
     if (isOn(settings, 'b_score') && !p.page.score?.done && !(p.page.score?.fails >= 2)) return startJob(p.id, 'polish', (step) => polishPage(p.id, step), async (ok, why) => { if (ok) return go(); console.error('polish', why); const { data } = await db.from('products').select('page').eq('id', p.id).single(); const s = data?.page?.score || {}; await db.from('products').update({ page: { ...data?.page, score: { ...s, fails: (s.fails || 0) + 1, ...(s.fails ? { done: true, failed: why } : {}) } } }).eq('id', p.id); await go(); });
     if (!p.upsells && Deno.env.get('SHOPIFY_CLIENT_ID') && Deno.env.get('SHOPIFY_CLIENT_SECRET')) return startJob(p.id, 'upsells', (step) => pickUpsells(p.id, step), async () => { await db.from('products').update({ upsells: [] }).eq('id', p.id).is('upsells', null); await go(); });
     if (!p.review_guide && optionsFor(settings, p).reviews === 'slots') return startJob(p.id, 'guide', () => studyBuyers(p.id), async (ok, why) => { if (!ok) await db.from('products').update({ review_guide: { failed: why } }).eq('id', p.id); await go(); });
+    if (isOn(settings, 'b_ads') && !p.ad_ideas && p.price_1 !== null) return startJob(p.id, 'adideas', (step) => writeAds(p.id, step), async (ok, why) => { if (!ok) await db.from('products').update({ ad_ideas: { failed: why } }).eq('id', p.id); await go(); });
     if (p.auto_draft && !p.shopify_product_id) {
       const page = await verify(p, p.page), stops = checkPage(page, { product: p, assets, settings, permissions }).filter((x: any) => x.level === 'stop'); if (stops.length) return stop(`Your page is ready, but fix this before the draft. ${stops[0].where}: ${stops[0].msg}`);
       return startJob(p.id, 'draft', (step) => makeDraft(p.id, step), async (ok, why) => { await stop(ok ? 'Your draft is ready in Shopify. Look it over, then approve it.' : why || 'The draft did not finish.'); });
@@ -334,7 +366,7 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     if (kind === 'competitor' && !u) throw new Say('Add the competitor link too, so permission is saved for the right site.');
     if (pasted && pasted.length < 40) throw new Say('Paste a bit more text from the listing.');
     const method = images?.length ? 'helper' : pasted ? 'paste' : shots.length ? 'upload' : 'link';
-    if (u) await db.from('sources').delete().eq('product_id', product_id).eq('url', u).in('status', ['blocked', 'error']); // a second try replaces the failed one
+    if (u) { const { data: old } = await db.from('sources').select('id,url').eq('product_id', product_id).in('status', ['blocked', 'error']), twin = (old || []).filter((x: any) => x.url && sameLink(x.url, u)).map((x: any) => x.id); if (twin.length) await db.from('sources').delete().in('id', twin); } // a second try replaces the failed one
     const source: any = must(await db.from('sources').insert({ product_id, kind, url: u, domain: u ? domainOf(u) : null, method, status: 'reading' }).select('*').single());
     if (auto) must(await db.from('products').update({ auto: true, auto_steps: 0, auto_note: null }).eq('id', product_id).select('id'));
     try { return await startJob(product_id, 'read', (step) => readSource(source, { text: pasted, images, videos, title, shots }, step), auto ? async (ok, why) => { if (ok) await actions.auto_next({ product_id }, jwt); else await db.from('products').update({ auto: false, auto_note: why }).eq('id', product_id); } : undefined); }
@@ -358,6 +390,14 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     let kind = ''; try { kind = tryLook(JSON.parse(stripHeader(raw)), key, set); } catch (e) { console.error('look', key, e); throw new Say('The tool can\'t copy that template. Pick another one.'); }
     const extra_looks = [...set.extra_looks.filter((x: any) => x.key !== key), { key, name: look.name, kind }].slice(-40); must(await db.from('settings').update({ extra_looks }).eq('id', 1).select('id')); return { extra_looks, kind };
   },
+
+  // The criteria report. search: also look for more competitors first.
+  async research({ product_id, search }) {
+    if (!isId(product_id)) throw new Say('Pick a product first.'); const c = await context(product_id); if (!c.product.facts?.length) throw new Say('Add the supplier listing first.');
+    if (search !== true) return startJob(product_id, 'judge', (step) => judgeProduct(product_id, step));
+    return startJob(product_id, 'find', (step) => searchRivals(product_id, step), async () => { await startJob(product_id, 'judge', (step) => judgeProduct(product_id, step)); });
+  },
+  async write_ads({ product_id }) { if (!isId(product_id)) throw new Say('Pick a product first.'); const c = await context(product_id); if (!c.product.facts?.length) throw new Say('Add the supplier listing first, so the ads only say true things.'); if (c.product.price_1 === null) throw new Say('Add your price first.'); return startJob(product_id, 'adideas', (step) => writeAds(product_id, step)); },
 
   async find_upsells({ product_id }) { if (!isId(product_id)) throw new Say('Pick a product first.'); return startJob(product_id, 'upsells', (step) => pickUpsells(product_id, step)); },
 
