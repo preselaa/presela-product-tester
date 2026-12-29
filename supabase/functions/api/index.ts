@@ -210,8 +210,8 @@ async function studyBuyers(product_id: string, again = false) {
 
 // Finds stores that sell the same thing and lines their pages up to be read.
 async function searchRivals(product_id: string, step: Step) {
-  await step('Looking for stores that sell this', 25); const { product: p, settings } = await context(product_id), have: any[] = must(await db.from('sources').select('id,domain,method').eq('product_id', product_id).eq('kind', 'competitor'));
-  const r = await findRivals(db, { p, settings, have: have.map((x) => x.domain) });
+  await step('Looking for stores that sell this', 25); const { product: p, settings } = await context(product_id), have: any[] = must(await db.from('sources').select('domain').eq('product_id', product_id));
+  const r = await findRivals(db, { p, settings, have: have.map((x) => x.domain).filter(Boolean) });
   if (r.stores.length) must(await db.from('sources').insert(r.stores.map((x) => ({ product_id, kind: 'competitor', url: x.url, domain: x.site, title: x.title, method: 'found', status: 'queued' }))).select('id'));
   must(await db.from('products').update({ research: { ...(p.research || {}), searched_at: new Date().toISOString(), search_failed: null, found: r.stores, complaints: r.complaints } }).eq('id', product_id).select('id'));
 }
