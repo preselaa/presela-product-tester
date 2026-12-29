@@ -33,9 +33,12 @@ export function grade(text) {
 export const ICONS = ['bolt', 'lightbulb', 'moon', 'sun', 'plug', 'battery-full', 'hand', 'hand-fist', 'heart', 'house', 'shield', 'lock', 'droplet', 'fire', 'snowflake', 'wind', 'broom', 'scissors', 'wrench', 'screwdriver-wrench', 'car', 'bed', 'bath', 'utensils', 'paw', 'child', 'leaf', 'feather', 'gem', 'gift', 'box', 'suitcase', 'ruler', 'clock', 'eye', 'volume-xmark', 'magnet', 'arrows-rotate', 'recycle', 'piggy-bank', 'thumbs-up', 'check', 'star', 'people-group'];
 // Parts you can turn off on one page. The rest of the template always stays.
 export const PARTS = { hook: 'Big hook above the price', benefits: 'Benefits with icons', compare: 'Us vs them table', flash: 'Flash sale tag', trust: 'Trustpilot picture', quick: 'Short reviews at the top', lowstock: 'Low stock line', soldout: 'Sold out 12 times notice', hourly: 'Bought in the last hour', video: 'Video under the dropdowns', sticky: 'Sticky add to cart' };
-export const COLORS = { blue: ['Presela blue', '#19376a'], black: ['Black', '#1c2025'], green: ['Green', '#0b5a4b'], red: ['Red', '#a51d2d'], pink: ['Pink', '#b0386a'], purple: ['Purple', '#4b2a86'], orange: ['Orange', '#b4480b'], teal: ['Teal', '#0b6170'] };
+export const COLORS = { blue: ['Same as template', '#19376a'], black: ['Black', '#1c2025'], green: ['Green', '#0b5a4b'], red: ['Red', '#a51d2d'], pink: ['Pink', '#b0386a'], purple: ['Purple', '#4b2a86'], orange: ['Orange', '#b4480b'], teal: ['Teal', '#0b6170'] };
 /** Your choices for every page, with this page's own choices on top. */
-export const optionsFor = (settings, product) => { const o = { color: 'blue', off: [], ...(settings?.page_options || {}), ...(product?.page_options || {}) }; return { color: COLORS[o.color] ? o.color : 'blue', off: (Array.isArray(o.off) ? o.off : []).filter((k) => PARTS[k]) }; };
+export const optionsFor = (settings, product) => { const o = { color: 'blue', off: [], ...(settings?.page_options || {}), ...(product?.page_options || {}) }; return { color: COLORS[o.color] || /^#[0-9a-f]{6}$/i.test(o.color) ? o.color : 'blue', off: (Array.isArray(o.off) ? o.off : []).filter((k) => PARTS[k]) }; };
+/** The real color for a choice. Light picks are darkened until white words on them are easy to read. */
+export const hexFor = (color) => { if (COLORS[color]) return COLORS[color][1]; let h = String(color).toLowerCase(); const lum = (x) => [1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+  for (let i = 0; i < 30 && 1.05 / (lum(h) + 0.05) < 4.5; i++) h = '#' + [1, 3, 5].map((k) => Math.round(parseInt(h.slice(k, k + 2), 16) * 0.93).toString(16).padStart(2, '0')).join(''); return h; };
 const row = (r) => [r.what, r.ours, r.theirs].map((x) => String(x ?? '').replace(/\s*[|\n]+\s*/g, ' ').trim()).join(' | ');
 
 export function pageTexts(page) {
@@ -106,13 +109,23 @@ function hookHtml(page, off, hex) {
   const hook = off.includes('hook') ? '' : clean(page.hook), items = off.includes('benefits') ? [] : (page.benefits || []).filter((b) => clean(b.text)).slice(0, 6); if (!hook && !items.length) return '';
   return `${FA}<style>.pt-hook{display:grid;gap:10px;width:100%;margin:2px 0}.pt-hook p{margin:0;font-size:21px;font-weight:900;line-height:1.2;letter-spacing:-.02em;color:#111;text-wrap:balance}.pt-hook ul{display:grid;gap:8px;margin:0;padding:0;list-style:none}.pt-hook li{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:600;line-height:1.3;color:#222}.pt-hook i{flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:${mix(hex, 0.9)};color:${hex};font-size:14px}</style><div class="pt-hook">${hook ? `<p>${esc(hook)}</p>` : ''}${items.length ? `<ul>${items.map((b) => `<li><i class="fa-solid fa-${ICONS.includes(b.icon) ? b.icon : 'check'}" aria-hidden="true"></i>${esc(clean(b.text))}</li>`).join('')}</ul>` : ''}</div>`;
 }
-/** Swaps the brand blue for another color, on this one page only. */
+/** Turns any brand blue (dark, light or pale) into the same shade of the new color. Leaves every other color alone. Also runs in the shopper's browser, so it must not use anything outside itself. */
+export function shiftBlue(r, g, b, to) {
+  var hsl = function (x) { var R = x[0] / 255, G = x[1] / 255, B = x[2] / 255, M = Math.max(R, G, B), m = Math.min(R, G, B), d = M - m, L = (M + m) / 2, H = 0; if (d) { H = M === R ? ((G - B) / d + 6) % 6 : M === G ? (B - R) / d + 2 : (R - G) / d + 4; } return [H * 60, d ? d / (1 - Math.abs(2 * L - 1)) : 0, L]; };
+  var c = hsl([r, g, b]); if (c[0] < 193 || c[0] > 238 || c[1] < 0.12 || c[2] > 0.995) return null; if (r === 25 && g === 55 && b === 106) return to;
+  var t = hsl(to), L = c[2] < 0.42 ? Math.min(0.42, c[2] * t[2] / 0.257) : c[2], S = Math.min(t[1], c[2] > 0.8 ? 0.45 : 1), C = (1 - Math.abs(2 * L - 1)) * S, h = t[0] / 60, X = C * (1 - Math.abs(h % 2 - 1)), k = L - C / 2, p = h < 1 ? [C, X, 0] : h < 2 ? [X, C, 0] : h < 3 ? [0, C, X] : h < 4 ? [0, X, C] : h < 5 ? [X, 0, C] : [C, 0, X];
+  return p.map(function (v) { return Math.round((v + k) * 255); });
+}
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)), toHex = (c) => '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+/** One page in another color: the page itself, plus the logo, top bar, footer and cart drawer while a shopper is on it. */
 function paint(t, hex) {
-  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(','), line = mix(hex, 0.75), soft = mix(hex, 0.92), deep = dark(hex), map = { '#19376a': hex, '#142b50': deep, '#24508f': mix(hex, 0.12), '#3a7bd5': mix(hex, 0.25), '#0f1b33': '#111111' };
-  for (const c of ['#bcdce4', '#d6e7f0', '#dce7f0', '#d7e2ee', '#e3ebf4', '#e6edf5']) map[c] = line; for (const c of ['#e6eef8', '#e9f1fb', '#f4f8fd', '#f2f6fc', '#f4f7fb', '#f3f8fc', '#ecf5fa']) map[c] = soft;
-  const out = JSON.parse(JSON.stringify(t), (k, v) => (typeof v === 'string' ? v.replace(/#[0-9a-f]{6}\b/gi, (c) => map[c.toLowerCase()] || c).replace(/rgba\(25,\s?55,\s?106/g, `rgba(${rgb}`) : v));
+  const to = rgbOf(hex), line = mix(hex, 0.75), soft = mix(hex, 0.92), deep = dark(hex);
+  const fix = (v) => v.replace(/#[0-9a-f]{6}\b/gi, (c) => { const n = shiftBlue(...rgbOf(c), to); return n ? toHex(n) : c; }).replace(/rgba\((\d+),\s?(\d+),\s?(\d+)/g, (m, r, g, b) => { const n = shiftBlue(+r, +g, +b, to); return n ? `rgba(${n.join(',')}` : m; });
+  const out = JSON.parse(JSON.stringify(t), (k, v) => (typeof v === 'string' ? fix(v) : v));
   const swap = [['#19376A', hex], ['#19376a', hex], ['#142B50', deep], ['#142b50', deep], ['#D6E7F0', line], ['#d6e7f0', line], ['#BCDCE4', line], ['#bcdce4', line]].map(([a, b]) => ` | replace: '${a}', '${b}'`).join('');
-  return { t: out, css: `{%- capture pt_vars -%}{%- render 'theme-styles-variables' -%}{%- render 'color-palette' -%}{%- endcapture -%}{{ pt_vars${swap} }}<style id="pt-color">.ps-sale{background:${hex}!important}.ps-sale-clock b{background:rgba(0,0,0,.25)!important}.ps-bundle-popular,.ps-bundle-save{background:${hex}!important;border-color:${hex}!important}.ps-bundle-card[aria-pressed=true]{border-color:${hex}!important;background:${soft}!important}html body .ps-bundle-card:not([aria-pressed=true]){background:${soft}!important;border-color:${line}!important}html body .ps-bundle-card[aria-pressed=true] .ps-bundle-radio{border-color:${hex}!important}html body .ps-bundle-radio::after{background-color:${hex}!important}html body .presela-main-price-saving,html body .ps-qr__check,html body .presela-delivery-estimate__icon{background-color:${hex}!important;border-color:${hex}!important}html body .product-details .price,html body .product-details .price bdi,html body .presela-delivery-estimate time,html body .ps-hourly,html body .ps-hourly strong,html body .ps-hourly-stock,html body .presela-dispatch-label{color:${hex}!important}html body .ps-qr__dots button[aria-current=true]{background:${hex}!important}html body .add-to-cart-button.button-custom,html body .sticky-add-to-cart__bar .sticky-add-to-cart__button,html body .cmp-btn,html body .presela-faq__purchase-button{background:${hex}!important;border-color:${hex}!important;color:#fff!important}.presela-theme presela-delivery-estimate.presela-delivery-estimate[data-eligible]:not([hidden]){background:${soft}!important}</style>` };
+  const js = `(function(){var to=[${to.join(',')}],f=${String(shiftBlue).replace(/\s*\n\s*/g, ' ')};function s(v){return v.replace(/#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})(?![0-9a-f])/gi,function(m,a,b,c){var n=f(parseInt(a,16),parseInt(b,16),parseInt(c,16),to);return n?'rgb('+n.join(',')+')':m}).replace(/rgb(a?)\\((\\d+),? (\\d+),? (\\d+)/g,function(m,a,x,y,z){var n=f(+x,+y,+z,to);return n?'rgb'+a+'('+n.join(', '):m})}function w(l){for(var i=0;i<l.length;i++){var r=l[i];if(r.cssRules&&r.cssRules.length)w(r.cssRules);if(!r.style)continue;for(var j=0;j<r.style.length;j++){var p=r.style[j],v=r.style.getPropertyValue(p);if(!/#|rgb/.test(v))continue;var n=s(v);if(n!==v)r.style.setProperty(p,n,r.style.getPropertyPriority(p))}}}function go(){for(var i=0;i<document.styleSheets.length;i++){try{w(document.styleSheets[i].cssRules)}catch(e){}}}go();document.addEventListener('DOMContentLoaded',go);window.addEventListener('load',go)})();`;
+  const css = `{%- capture pt_vars -%}{%- render 'theme-styles-variables' -%}{%- render 'color-palette' -%}{%- endcapture -%}{{ pt_vars${swap} }}<style id="pt-color">header .header-logo img{opacity:0!important}header .header-logo [data-testid="header-logo"]{display:inline-block;background:${hex};-webkit-mask:url("{{ settings.logo | image_url: width: 600 }}") center/contain no-repeat;mask:url("{{ settings.logo | image_url: width: 600 }}") center/contain no-repeat}.ps-sale{background:${hex}!important}.ps-sale-clock b{background:rgba(0,0,0,.25)!important}.ps-footer{background:${deep}!important}.ps-footer .ps-footer-logo{filter:brightness(0) invert(1)}#cart-drawer .ps-cart-ribbon,#cart-drawer button[name=checkout]{background:${hex}!important;border-color:${hex}!important;color:#fff!important}.ps-bundle-popular,.ps-bundle-save{background:${hex}!important;border-color:${hex}!important}.ps-bundle-card[aria-pressed=true]{border-color:${hex}!important;background:${soft}!important}html body .add-to-cart-button.button-custom,html body .sticky-add-to-cart__bar .sticky-add-to-cart__button,html body .cmp-btn,html body .presela-faq__purchase-button{background:${hex}!important;border-color:${hex}!important;color:#fff!important}</style><script id="pt-color-js">${js}</script>`;
+  return { t: out, css };
 }
 
 export const stripHeader = (s) => String(s).replace(/^\s*\/\*[\s\S]*?\*\//, '');
@@ -127,7 +140,7 @@ function buildAny(base, { page, settings, reviews, images, options }) {
   const t = structuredClone(base), S = t.sections; if (!S?.main || !t.order?.includes('main')) throw new Error("This theme's product page can't be copied. Ask Claude for help.");
   const range = days(settings), css = '<style>.pt{max-width:1000px;margin:0 auto;padding:22px 18px;font-size:18px;line-height:1.55}.pt h2{margin:0 0 10px;font-size:28px;line-height:1.2}.pt p{margin:0 0 10px}.pt-two{display:grid;gap:22px;align-items:center}.pt img{display:block;width:100%;height:auto;border-radius:12px}.pt details{border-top:1px solid rgba(128,128,128,.35);padding:14px 0}.pt summary{font-weight:700;cursor:pointer}.pt details p{margin:10px 0 0}.pt blockquote{margin:0 0 14px;padding:16px;border:1px solid rgba(128,128,128,.35);border-radius:12px}@media(min-width:750px){.pt-two{grid-template-columns:1fr 1fr}}</style>', add = [];
   const put = (id, name, html) => { S[id] = { ...block(css + html), name }; add.push(id); };
-  const o = options || { color: 'blue', off: [] }, top = hookHtml(page, o.off, COLORS[o.color][1]); if (top) put('pt_hook', 'Hook and benefits', `<div class="pt">${top}</div>`);
+  const o = options || { color: 'blue', off: [] }, top = hookHtml(page, o.off, hexFor(o.color)); if (top) put('pt_hook', 'Hook and benefits', `<div class="pt">${top}</div>`);
   (page.sections || []).forEach((s, i) => put(`pt_story_${i + 1}`, `Picture + words ${i + 1}`, `<div class="pt pt-two"><div>${images[s.asset_id] ? `<img src="{{ '${images[s.asset_id].replace(/[^\w. -]/g, '')}' | file_img_url: '1000x' }}" alt="" loading="lazy">` : ''}</div><div><h2>${esc(clean(s.heading))}</h2>${paras(s.body)}</div></div>`));
   const cmp = page.compare; if (cmp?.rows?.length && !o.off.includes('compare')) put('pt_compare', 'Us vs them', `<div class="pt"><h2>${esc(clean(cmp.heading))}</h2><table style="width:100%;border-collapse:collapse"><tr><th></th><th>Ours</th><th>${esc(clean(cmp.theirs))}</th></tr>${cmp.rows.slice(0, 6).map((r) => `<tr><th style="text-align:left;padding:10px 6px">${esc(clean(r.what))}</th><td style="padding:10px 6px">✓ ${esc(clean(r.ours))}</td><td style="padding:10px 6px">✗ ${esc(clean(r.theirs))}</td></tr>`).join('')}</table></div>`);
   const mine = (reviews || []).filter((r) => r.is_real).slice(0, 12);
@@ -139,13 +152,13 @@ function buildAny(base, { page, settings, reviews, images, options }) {
 }
 
 function buildPresela(base, { page, settings, reviews, images, keepCount, options }) {
-  const range = days(settings), need = (o, k, what) => { if (!o?.[k]) throw new Error(`Your template changed: "${what || k}" is missing. Ask Claude to update the tool.`); return o[k]; };
-  // One delivery time everywhere: any "5–8 days" already on the template becomes your delivery setting.
-  const t = JSON.parse(JSON.stringify(base), (k, v) => (typeof v === 'string' ? v.replace(/\b\d+\s?[–-]\s?\d+ (?=(?:business )?days)/g, `${range} `).replace(/(ships? (?:out )?within )\d+ hours/gi, `$1${settings.ship_hours} hours`) : v));
+  const need = (o, k, what) => { if (!o?.[k]) throw new Error(`Your template changed: "${what || k}" is missing. Ask Claude to update the tool.`); return o[k]; };
+  // A true copy: every setting, notice and number stays exactly as it is on the template. Only the "delivery by" date is set, from Settings (5 days).
+  const t = structuredClone(base);
   const S = t.sections, main = need(S, 'main'), info = Object.values(main.blocks).find((b) => b.type === '_product-details'); if (!info) throw new Error('Your template changed: the product area is missing. Ask Claude to update the tool.');
   const byType = (type) => { const b = Object.values(info.blocks).find((x) => x.type === type); if (!b) throw new Error(`Your template changed: "${type}" is missing. Ask Claude to update the tool.`); return b; };
-  Object.assign(byType('buy-buttons').settings, { presela_bundle_choices: true, presela_delivery_days: settings.delivery_max, presela_qty_1: 1, presela_qty_2: 2, presela_qty_3: 3 });
-  byType('presela-hourly-purchases').settings.count = keepCount ?? '0';
+  Object.assign(byType('buy-buttons').settings, { presela_bundle_choices: true, presela_delivery_days: settings.delivery_min, presela_qty_1: 1, presela_qty_2: 2, presela_qty_3: 3 });
+  const hourly = Object.values(info.blocks).find((b) => b.type === 'presela-hourly-purchases'); if (hourly && Number(keepCount) > 0) hourly.settings.count = keepCount; // a number you typed in Shopify is kept
   byType('presela-product-dropdowns').settings.use_product_description = true;
 
   const story = [];
@@ -173,7 +186,7 @@ function buildPresela(base, { page, settings, reviews, images, keepCount, option
     faq.blocks[k] = { type: 'question', settings: { question: clean(f.q), answer: paras(f.a), open_by_default: false, policy: 'none', link_text: '' } }; });
   for (const k of keep) { faq.blocks[k] = old[k]; faq.block_order.push(k); }
 
-  const { color, off } = options || { color: 'blue', off: [] }, hex = COLORS[color][1], buy = byType('buy-buttons').settings;
+  const { color, off } = options || { color: 'blue', off: [] }, hex = hexFor(color), buy = byType('buy-buttons').settings;
   if (clean(page.pitch_2)) buy.presela_pitch_2 = clean(page.pitch_2); if (clean(page.pitch_3)) buy.presela_pitch_3 = clean(page.pitch_3);
   const cmp = t.order.find((k) => S[k]?.type === 'presela-compare'), ours = clean(page.title).length <= 22 ? clean(page.title) : clean(settings.store_name) || 'Ours';
   if (page.compare?.rows?.length && !off.includes('compare')) {
@@ -190,7 +203,9 @@ function buildPresela(base, { page, settings, reviews, images, keepCount, option
     const html = hookHtml(page, off, hex); if (html) { group.blocks.pt_hook = { ...block(html), name: 'Hook and benefits' }; group.block_order.splice(group.block_order.findIndex((k) => group.blocks[k].type === 'price'), 0, 'pt_hook'); }
   }
   if (color === 'blue') return t;
-  const p = paint(t, hex); p.t.sections.pt_color = { ...block(p.css), name: 'Page color' }; p.t.sections.pt_color.settings['padding-block-start'] = 0; p.t.sections.pt_color.settings['padding-block-end'] = 0; p.t.order.push('pt_color'); return p.t;
+  const p = paint(t, hex), P = p.t.sections.main.blocks, host = Object.values(P).flatMap((b) => Object.values(b.blocks || {})).flatMap((b) => [b, ...Object.values(b.blocks || {})]).find((b) => b.type === 'custom-liquid');
+  if (host) host.settings.custom_liquid = p.css + host.settings.custom_liquid; else { p.t.sections.pt_color = { ...block(p.css), name: 'Page color' }; p.t.order.push('pt_color'); }
+  return p.t;
 }
 
 /** The product itself. Buy 1/2/3 are real options with their own price, so cart and checkout always match the page. */

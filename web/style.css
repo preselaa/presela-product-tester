@@ -58,3 +58,4 @@ dialog{border:0;border-radius:14px;padding:26px;width:min(94vw,540px);max-height
 .sw{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.sw button{padding:8px 14px;border-color:var(--line);font-weight:400}.sw button[aria-pressed=true]{border-color:var(--navy);font-weight:700;background:var(--info)}.sw i{width:20px;height:20px;border-radius:50%;flex:none}.parts{margin-top:8px}.parts .chip span{padding:12px 14px;font-size:16px}
 .change{background:var(--navy);color:#fff}.change textarea{border:0;font-size:18px}
 form[aria-busy] button:not([type=button]),button[aria-busy]{opacity:.65;cursor:progress}form[aria-busy] button.big::after,button[aria-busy]::after{content:"";width:18px;height:18px;border:3px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}@keyframes spin{to{rotate:1turn}}
+.sw .own{display:flex;align-items:center;gap:8px;font-weight:400;cursor:pointer}.sw .own input{width:48px;height:48px;padding:4px}
