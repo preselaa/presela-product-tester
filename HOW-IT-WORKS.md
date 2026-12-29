@@ -38,6 +38,7 @@ Browser (GitHub Pages)
 
 **Screen**
 - `web/app.js`: the whole interface, screens, saving, progress polling.
+- `web/save.js`: autosave, retry, undo and merging. No screen code in it.
 - `web/grab.js`: the Grab bookmark, and the check on what it sends back.
 - `web/style.css`, `web/config.js` (project URL and public key), `web/supabase.js` (library copy).
 
@@ -105,6 +106,7 @@ The screen sends `POST /functions/v1/api` with `{ "action": "...", ... }`.
 | `check_images` | Look at photos for brand logos, watermarks and customer photos |
 | `write_page` | Write the whole page |
 | `change_page` | Change the page from a typed request, like "make the hook meaner" |
+| `rewrite_part` | Rewrite one part (hook, benefits, description, compare, section, faqs). Nothing else is touched |
 | `check_page` | Compare every claim to the supplier's facts |
 | `split_reviews` | Cut pasted reviews into single ones. Saves nothing |
 | `research` | Fill in the criteria report again. `search: true` also looks for more competitors |
@@ -124,7 +126,7 @@ The screen sends `POST /functions/v1/api` with `{ "action": "...", ... }`.
 1. Haiku lists facts from the supplier listing. Each fact needs an exact quote. If the quote isn't really on the page, the fact is thrown out.
 2. Haiku looks at the photos and picks up to 7. It skips logos, watermarks, size charts and customer photos.
 3. Sonnet writes the page. It gets: the facts, `my_claims`, the owner's page rules and notes, buyer problems from competitor pages, hooks from competitor ads, whether it's a gift, and the words from the store's 5 newest product pages so it matches their voice.
-4. Haiku compares the page to the facts and lists anything not backed up. The owner sees these as suggestions and can click "It's true".
+4. Haiku compares the page to the facts and lists anything not backed up. Lines that go too far are rewritten by `fixClaims`, so the owner is never asked if something is true. Anything left is a quiet note to read before publishing.
 
 All rules live in `supabase/functions/api/rules.js`. The Rules page (`#/rules`) shows every one. The owner's changes are in `settings.rules` as `{off:[ids], text:{id:words}}` and the prompts, page checks and builder all read them. `FIXED` lists the ones with no off switch: no made-up claims, reviews or numbers, a rival owner's yes for their photos, publish only on a click, owner login.
 
@@ -245,3 +247,14 @@ AliExpress, Temu and Kalodata block servers. Grab is a bookmark that reads the p
 - **Ads tab.** `adIdeas` writes 6 hooks first, then 3 primary texts, headlines, descriptions, 4 photo ads and 2 video shot lists, from the ads running now, the competitors and the facts. `finishAds` enforces the owner's ad rules in code: link line, emoji limit, price in every headline, no price in descriptions. Wrong prices and claims with no fact behind them are flagged. "Rated N stars" only goes on a photo ad when real reviews for that product average 4.5 or more.
 - **Grab** goes straight to the right product when the page matches a link that was blocked, and waits if a step is running.
 - New rule groups on the Rules page: "Finding out if it is a good product" and "Facebook ads". `b_search` and `b_ads` turn the automatic runs off.
+
+## Added Dec 29, night: the new editor
+
+- **Versions.** `products.rev` goes up by one when anything a shopper could see changes (trigger `private.track_page`, plus triggers on photos, reviews and store settings). `synced_rev` is the rev Shopify has confirmed. If they match, Shopify is up to date.
+- **Real confirmation.** `buildTemplate` puts a hidden note like `<!--pt:12-abc-->` in the page. `makeDraft` waits until the theme file in Shopify has that exact note. The `preview` action does the same on the real page and returns the `rev` it saw. `approve` refuses when Shopify has an older version.
+- **Saving.** `web/save.js` saves 0.7 seconds after a change. It only saves on top of the rev it knows. If something newer is there, both changes are merged and yours wins on the same spot. Failed saves retry and are kept in the browser until they work. Leaving with unsaved changes gives a warning.
+- **Toolbar.** Save changes, Update Shopify draft, Save & Preview, phone and computer view, Undo, History. `pushShopify` tries 3 times and only says it worked after Shopify confirmed.
+- **History.** `product_versions` keeps up to 60 copies per product. Claude's changes always leave a copy, typing leaves one at most every 2 minutes. A restore can bring back everything or only some parts, and `keep_version` saves the current page first.
+- **Draft first.** `checkPage` has 3 levels. `stop`: Shopify can't make the page without it. `later`: the draft is made, but it can't be published until fixed. `warn`: a note. Autopilot makes the draft before it plans the ads.
+- **Color.** Each page can also turn off coloring the logo, top bar, footer and cart (`page_options.chrome`). The color script never paints the same rule twice.
+- **Review spots.** Samples now say what a real review in that spot should cover, made from the buyer study (`guideSamples`). They are never written as a customer. Real reviews that answer a buying reason go first (`pickReviews(reviews, guide)`).

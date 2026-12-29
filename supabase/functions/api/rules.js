@@ -110,7 +110,7 @@ export const GROUPS = [
     ['c_days', `Delivery days in the words must match your settings`],
     ['c_95', `Prices must end in .95`],
     ['c_old', `The old price must be higher than the price`],
-    ['c_flag', `Photos marked for another brand need your OK first`]]],
+    ['c_flag', `Photos marked for another brand need your OK before it goes live`]]],
   ['What it warns you about', 'check', [
     ['c_claims', `Claims that are not in the supplier listing`],
     ['c_numbers', `Numbers of customers, reviews or sales`],

@@ -42,17 +42,21 @@ export function grade(text) {
 export const ICONS = ['bolt', 'lightbulb', 'moon', 'sun', 'plug', 'battery-full', 'hand', 'hand-fist', 'heart', 'house', 'shield', 'lock', 'droplet', 'fire', 'snowflake', 'wind', 'broom', 'scissors', 'wrench', 'screwdriver-wrench', 'car', 'bed', 'bath', 'utensils', 'paw', 'child', 'leaf', 'feather', 'gem', 'gift', 'box', 'suitcase', 'ruler', 'clock', 'eye', 'volume-xmark', 'magnet', 'arrows-rotate', 'recycle', 'piggy-bank', 'thumbs-up', 'check', 'star', 'people-group'];
 // Parts you can turn off on one page. The rest of the template always stays.
 export const PARTS = { hook: 'Big hook above the price', benefits: 'Benefits with icons', compare: 'Us vs them table', flash: 'Flash sale tag', trust: 'Trustpilot picture', quick: 'Short reviews at the top', lowstock: 'Low stock line', soldout: 'Sold out 12 times notice', hourly: 'Bought in the last hour', video: 'Video under the dropdowns', sticky: 'Sticky add to cart' };
-export const COLORS = { blue: ['Same as template', '#19376a'], black: ['Black', '#1c2025'], green: ['Green', '#0b5a4b'], red: ['Red', '#a51d2d'], pink: ['Pink', '#b0386a'], purple: ['Purple', '#4b2a86'], orange: ['Orange', '#b4480b'], teal: ['Teal', '#0b6170'] };
+export const COLORS = { blue: ['Same as template', '#19376a'], black: ['Black', '#1b1c1e'], green: ['Green', '#0b5a4b'], red: ['Red', '#a51d2d'], pink: ['Pink', '#b0386a'], purple: ['Purple', '#4b2a86'], orange: ['Orange', '#b4480b'], teal: ['Teal', '#0b6170'] };
 /** Your choices for every page, with this page's own choices on top. */
-export const optionsFor = (settings, product) => { const o = { color: 'blue', off: [], ...(settings?.page_options || {}), ...(product?.page_options || {}) }; return { color: COLORS[o.color] || /^#[0-9a-f]{6}$/i.test(o.color) ? o.color : 'blue', off: (Array.isArray(o.off) ? o.off : []).filter((k) => PARTS[k]), reviews: o.reviews === 'template' ? 'template' : 'slots' }; };
+export const optionsFor = (settings, product) => { const o = { color: 'blue', off: [], ...(settings?.page_options || {}), ...(product?.page_options || {}) }; return { color: COLORS[o.color] || /^#[0-9a-f]{6}$/i.test(o.color) ? o.color : 'blue', off: (Array.isArray(o.off) ? o.off : []).filter((k) => PARTS[k]), reviews: o.reviews === 'template' ? 'template' : 'slots', chrome: typeof product?.page_options?.chrome === 'boolean' ? product.page_options.chrome : isOn(settings, 'b_chrome') }; };
 
 /** 3 short reviews at the top and 5 longer ones at the bottom. Only real ones are ever written to Shopify. Empty spots are left out there, and the app's private preview fills them with samples. */
 export const SAMPLE = 'SAMPLE REVIEW'; // what old drafts still have in empty spots
 const len = (r) => String(r.body || '').length;
-export function pickReviews(reviews) {
+export function pickReviews(reviews, guide = null) {
   const real = (reviews || []).filter((r) => r.is_real), top = real.filter((r) => r.place === 'top' && r.rating === 5).slice(0, 3), auto = real.filter((r) => !r.place).sort((a, b) => len(a) - len(b));
+  // The buyer study says which real review speaks to each buying reason. Those go first, strongest reasons on top.
+  const fits = (from, to) => (guide?.covered || []).slice(from, to).map((id) => auto.find((r) => r.id === id)).filter((r, i, l) => r && l.indexOf(r) === i), take = (r) => auto.splice(auto.indexOf(r), 1);
+  for (const r of fits(0, 8)) if (top.length < 3 && r.rating === 5 && len(r) <= 170) { top.push(r); take(r); }
   for (const r of [...auto]) if (top.length < 3 && r.rating === 5 && len(r) <= 170) { top.push(r); auto.splice(auto.indexOf(r), 1); } // the top cards always show 5 stars
-  const fixed = real.filter((r) => r.place === 'bottom').slice(0, 5), more = auto.reverse().slice(0, 5 - fixed.length), mixed = [0, 3, 1, 4, 2].map((i) => more[i]).filter(Boolean); // long, short, long, short
+  const fixed = real.filter((r) => r.place === 'bottom').slice(0, 5); for (const r of fits(3, 8)) if (fixed.length < 5) { fixed.push(r); take(r); }
+  const more = auto.reverse().slice(0, 5 - fixed.length), mixed = [0, 3, 1, 4, 2].map((i) => more[i]).filter(Boolean); // long, short, long, short
   return { top, bottom: [...fixed, ...mixed].slice(0, 5) };
 }
 const FROM_APP = /\((\d) from the app\)/, blocksOf = (t) => Object.values(t?.sections || {}).flatMap((x) => Object.values(x.blocks || {})), oldSample = (x) => !x || /SAMPLE REVIEW/.test(x);
@@ -71,8 +75,8 @@ export function typedReviews(old) {
   const mine = Number((quick?.name || '').match(/\((\d) from the app\)/)?.[1] ?? 3), top = [1, 2, 3].slice(mine).map((i) => ({ name: quick.settings['name_' + i], date: quick.settings['date_' + i], text: quick.settings['text_' + i], verified: quick.settings['verified_' + i] })).filter((r) => r.text && !r.text.includes(SAMPLE));
   return { top, bottom: (box?.block_order || []).filter((k) => /^pt_rv_/.test(k) || (FROM_APP.test(box.name || '') && !/^pt_real_/.test(k))).map((k) => box.blocks[k].settings).filter((s) => s.text && !s.text.includes(SAMPLE)) };
 }
-function placeReviews(info, box, reviews, typed) {
-  const { top, bottom } = pickReviews(reviews), quick = Object.values(info.blocks).find((b) => b.type === 'presela-quick-reviews');
+function placeReviews(info, box, reviews, typed, guide) {
+  const { top, bottom } = pickReviews(reviews, guide), quick = Object.values(info.blocks).find((b) => b.type === 'presela-quick-reviews');
   if (quick) { quick.name = `Short reviews (${top.length} from the app)`; quick.settings.use_product_reviews = false; const rows = [...top.map((r) => ({ name: clean(r.name), date: clean(r.review_date), text: clean(r.body), verified: !!r.verified })), ...(typed?.top || [])];
     for (const i of [0, 1, 2]) { const r = rows[i] || { name: '', date: '', text: '', verified: false }; Object.assign(quick.settings, { [`name_${i + 1}`]: r.name, [`date_${i + 1}`]: r.date, [`text_${i + 1}`]: r.text, [`verified_${i + 1}`]: r.verified }); } }
   if (box) { box.blocks = {}; box.block_order = []; const put = (k, settings) => { box.blocks[k] = { type: '_presela-review', settings }; box.block_order.push(k); };
@@ -101,52 +105,54 @@ const SPEC = /\b\d+(?:\.\d+)?\s?(?:mm|cm|mah|rpm|lumens?|lm|nm|kpa|psi|db|hz|khz
 
 // Runs in the screen while you type, and again in the engine before anything is sent to Shopify.
 export function checkPage(page, { product, assets, settings, permissions }) {
+  // stop: Shopify can't make a page without it. later: the draft is still made, but fix it before it goes live. warn: a note.
+  const late = (where, msg) => out.push({ level: 'later', where, msg });
   const out = []; const stop = (where, msg) => out.push({ level: 'stop', where, msg }); const warn = (where, msg) => out.push({ level: 'warn', where, msg });
   const on = (id) => isOn(settings, id); // the Rules page
   if (!page) { stop('Page', 'Write the page first.'); return out; }
   if (!page.title?.trim()) stop('Title', 'Add a title.');
   if (!page.description?.trim()) stop('Description', 'Add a description.');
   if (on('c_long') && String(page.hook || '').length > 90) warn('Hook', 'Shorter hits harder. Aim for one line.');
-  if ((page.compare?.rows || []).length > 8) stop('Table', 'Only 8 rows fit.');
+  if ((page.compare?.rows || []).length > 8) late('Table', 'Only 8 rows fit.');
   const secs = page.sections || [], faqs = page.faqs || [];
   if (secs.length < 1) stop('Picture sections', 'Add at least one.');
-  if (secs.length > 6) stop('Picture sections', 'Only 6 fit.');
-  if (faqs.length > 6) stop('Questions', 'Too many. Your template adds shipping, tracking and refund questions, so keep yours to 6.');
+  if (secs.length > 6) late('Picture sections', 'Only 6 fit.');
+  if (faqs.length > 6) late('Questions', 'Too many. Your template adds shipping, tracking and refund questions, so keep yours to 6.');
   if (on('c_fewfaq') && faqs.length < 3) warn('Questions', 'Add a few more so there are 6 to 7 in total.');
   const chosen = (assets || []).filter((a) => a.selected), pics = chosen.filter((a) => a.kind === 'image');
   if (!pics.length) stop('Photos', 'Pick at least one photo.');
-  const vids = chosen.filter((a) => a.kind === 'video'); if (vids.length > 6) stop('Videos', 'Only 6 videos per page.');
-  (page.videos || []).forEach((v, i) => { const own = (v.ids || []).filter((id) => chosen.some((a) => a.id === id)); if (!own.length) stop(`Video section ${i + 1}`, 'Pick a video for it, or remove it.'); if (own.length > 3) stop(`Video section ${i + 1}`, 'Only 3 fit side by side.'); });
+  const vids = chosen.filter((a) => a.kind === 'video'); if (vids.length > 6) late('Videos', 'Only 6 videos per page.');
+  (page.videos || []).forEach((v, i) => { const own = (v.ids || []).filter((id) => chosen.some((a) => a.id === id)); if (!own.length) late(`Video section ${i + 1}`, 'Pick a video for it, or remove it.'); if (own.length > 3) late(`Video section ${i + 1}`, 'Only 3 fit side by side.'); });
   secs.forEach((s, i) => {
-    if (!s.asset_id || !pics.some((a) => a.id === s.asset_id)) stop(`Picture section ${i + 1}`, 'Choose one of your picked photos.');
+    if (!s.asset_id || !pics.some((a) => a.id === s.asset_id)) late(`Picture section ${i + 1}`, 'Choose one of your picked photos.');
     if (on('c_long') && String(s.body || '').split(/\s+/).length > 45) warn(`Picture section ${i + 1}`, 'A bit long. Older buyers skip long text.');
   });
   for (const a of chosen) {
     if (a.origin === 'competitor' && !(permissions || []).some((p) => p.domain === a.domain && p.said_yes)) stop('Photos', `No saved yes from the owner of ${a.domain}.`);
-    if (a.flagged && !a.flag_ok && on('c_flag')) stop('Photos', `One photo was flagged: ${a.flag_reason || 'another brand may be showing'}. Unpick it or tap "It's fine".`);
+    if (a.flagged && !a.flag_ok && on('c_flag')) late('Photos', `One photo was flagged: ${a.flag_reason || 'another brand may be showing'}. Unpick it or tap "It's fine".`);
     else if (a.kind === 'image' && !a.checked && on('c_unchecked')) warn('Photos', 'Some photos have not been checked for other brands yet.');
   }
   if (on('c_long') && String(page.description || '').split(/\s+/).length > 90) warn('Description', 'Keep it under about 90 words.');
   const want = days(settings).replace('–', '-');
   for (const [where, text] of pageTexts(page)) {
-    if (product?.template_base === 'valentine' && HOLIDAY_WORDS.test(text)) stop(where, `Take out "${text.match(HOLIDAY_WORDS)[0]}". This page sells gifts all year. Only the top bar says Valentine's.`);
-    if (on('c_links') && /https?:|www\.|<\s*a\b|\]\(/i.test(text)) stop(where, 'No links allowed here.');
+    if (product?.template_base === 'valentine' && HOLIDAY_WORDS.test(text)) late(where, `Take out "${text.match(HOLIDAY_WORDS)[0]}". This page sells gifts all year. Only the top bar says Valentine's.`);
+    if (on('c_links') && /https?:|www\.|<\s*a\b|\]\(/i.test(text)) late(where, 'No links allowed here.');
     if (on('c_numbers') && FAKE.test(text)) warn(where, `"${text.match(FAKE)[0]}": make sure this number is real.`);
     if (on('c_hype') && HYPE.test(text)) warn(where, `"${text.match(HYPE)[0]}" needs to be true.`);
     if (on('c_specs') && SPEC.test(text)) warn(where, `"${text.match(SPEC)[0]}" may confuse people. Say it in plain words.`);
-    if (on('c_days')) for (const m of String(text).matchAll(/(\d+)\s*(?:-|–|to)\s*(\d+)\s*(?:business |working )?days/gi)) if (`${m[1]}-${m[2]}` !== want) stop(where, `Says ${m[1]}–${m[2]} days, but your delivery time is ${days(settings)} days.`);
+    if (on('c_days')) for (const m of String(text).matchAll(/(\d+)\s*(?:-|–|to)\s*(\d+)\s*(?:business |working )?days/gi)) if (`${m[1]}-${m[2]}` !== want) late(where, `Says ${m[1]}–${m[2]} days, but your delivery time is ${days(settings)} days.`);
     if (on('c_grade') && grade(text) > 7 && /^(Description|Picture section \d+|Answer \d+)$/.test(where)) warn(where, `Reads at about grade ${Math.round(grade(text))}. Try shorter words.`);
   }
   for (const i of [1, 2, 3]) {
     const p = product['price_' + i], c = product['compare_' + i];
-    if (!(n(p) > 0)) stop(`Buy ${i} price`, 'Must be filled in.'); else if (on('c_95') && !ends95(p)) stop(`Buy ${i} price`, 'Must end in .95.');
-    if (on('c_95') && n(c) !== null && !ends95(c)) stop(`Buy ${i} old price`, 'Must end in .95.');
-    if (on('c_old') && n(c) !== null && n(p) !== null && n(c) <= n(p)) stop(`Buy ${i} old price`, 'Must be higher than the price.');
+    if (!(n(p) > 0)) stop(`Buy ${i} price`, 'Must be filled in.'); else if (on('c_95') && !ends95(p)) late(`Buy ${i} price`, 'Must end in .95.');
+    if (on('c_95') && n(c) !== null && !ends95(c)) late(`Buy ${i} old price`, 'Must end in .95.');
+    if (on('c_old') && n(c) !== null && n(p) !== null && n(c) <= n(p)) late(`Buy ${i} old price`, 'Must be higher than the price.');
   }
   if (on('c_two') && n(product.price_1) !== null && n(product.price_2) !== null && n(product.price_2) >= 2 * n(product.price_1) + 0.01) warn('Buy 2 price', 'Buying 2 saves nothing right now.');
   if (page.checked_key === null) warn('Claim', 'Claude could not check your claims yet. It will try again before you publish.');
   const flat = (x) => String(x).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), whole = flat(pageTexts(page).map(([, t]) => t).join(' '));
-  if (on('c_claims')) for (const u of page.unsupported || []) if (whole.includes(flat(u.text)) && !(page.accepted || []).includes(u.text)) warn('Claim', `"${u.text}" is not in the supplier listing. ${u.why || ''}`);
+  if (on('c_claims')) for (const u of page.unsupported || []) if (whole.includes(flat(u.text)) && !(page.accepted || []).includes(u.text)) warn('Claim', `"${u.text}" ${u.why || 'is not in the supplier listing.'}`);
   const seen = new Set(); return out.filter((x) => { const k = x.where + x.msg; return !seen.has(k) && seen.add(k); });
 }
 
@@ -180,7 +186,7 @@ function paint(t, hex, chrome = true) {
   const fix = (v) => v.replace(/#[0-9a-f]{6}\b/gi, (c) => { const n = shiftBlue(...rgbOf(c), to); return n ? toHex(n) : c; }).replace(/rgba\((\d+),\s?(\d+),\s?(\d+)/g, (m, r, g, b) => { const n = shiftBlue(+r, +g, +b, to); return n ? `rgba(${n.join(',')}` : m; });
   const out = JSON.parse(JSON.stringify(t), (k, v) => (typeof v === 'string' ? fix(v) : v));
   const swap = [['#19376A', hex], ['#19376a', hex], ['#142B50', deep], ['#142b50', deep], ['#D6E7F0', line], ['#d6e7f0', line], ['#BCDCE4', line], ['#bcdce4', line]].map(([a, b]) => ` | replace: '${a}', '${b}'`).join('');
-  const js = `(function(){var to=[${to.join(',')}],f=${String(shiftBlue).replace(/\s*\n\s*/g, ' ')};function s(v){return v.replace(/#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})(?![0-9a-f])/gi,function(m,a,b,c){var n=f(parseInt(a,16),parseInt(b,16),parseInt(c,16),to);return n?'rgb('+n.join(',')+')':m}).replace(/rgb(a?)\\((\\d+),? (\\d+),? (\\d+)/g,function(m,a,x,y,z){var n=f(+x,+y,+z,to);return n?'rgb'+a+'('+n.join(', '):m})}function w(l){for(var i=0;i<l.length;i++){var r=l[i];if(r.cssRules&&r.cssRules.length)w(r.cssRules);if(!r.style)continue;for(var j=0;j<r.style.length;j++){var p=r.style[j],v=r.style.getPropertyValue(p);if(!/#|rgb/.test(v))continue;var n=s(v);if(n!==v)r.style.setProperty(p,n,r.style.getPropertyPriority(p))}}}function go(){for(var i=0;i<document.styleSheets.length;i++){try{w(document.styleSheets[i].cssRules)}catch(e){}}}go();document.addEventListener('DOMContentLoaded',go);window.addEventListener('load',go)})();`;
+  const js = `(function(){var to=[${to.join(',')}],f=${String(shiftBlue).replace(/\s*\n\s*/g, ' ')};function s(v){return v.replace(/#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})(?![0-9a-f])/gi,function(m,a,b,c){var n=f(parseInt(a,16),parseInt(b,16),parseInt(c,16),to);return n?'rgb('+n.join(',')+')':m}).replace(/rgb(a?)\\((\\d+),? (\\d+),? (\\d+)/g,function(m,a,x,y,z){var n=f(+x,+y,+z,to);return n?'rgb'+a+'('+n.join(', '):m})}var seen=new Set();function w(l){for(var i=0;i<l.length;i++){var r=l[i];if(r.cssRules&&r.cssRules.length)w(r.cssRules);if(!r.style||seen.has(r))continue;seen.add(r);for(var j=0;j<r.style.length;j++){var p=r.style[j],v=r.style.getPropertyValue(p);if(!/#|rgb/.test(v))continue;var n=s(v);if(n!==v)r.style.setProperty(p,n,r.style.getPropertyPriority(p))}}}function go(){for(var i=0;i<document.styleSheets.length;i++){try{w(document.styleSheets[i].cssRules)}catch(e){}}}go();document.addEventListener('DOMContentLoaded',go);window.addEventListener('load',go)})();`;
   const css = `{%- capture pt_vars -%}{%- render 'theme-styles-variables' -%}{%- render 'color-palette' -%}{%- endcapture -%}{{ pt_vars${swap} }}<style id="pt-color">header .header-logo img{opacity:0!important}header .header-logo [data-testid="header-logo"]{display:inline-block;background:${hex};-webkit-mask:url("{{ settings.logo | image_url: width: 600 }}") center/contain no-repeat;mask:url("{{ settings.logo | image_url: width: 600 }}") center/contain no-repeat}.ps-sale{background:${hex}!important}.ps-sale-clock b{background:rgba(0,0,0,.25)!important}.ps-footer{background:${deep}!important}.ps-footer .ps-footer-logo{filter:brightness(0) invert(1)}.cart-bubble__background{background:${hex}!important}#cart-drawer .ps-cart-ribbon,#cart-drawer button[name=checkout]{background:${hex}!important;border-color:${hex}!important;color:#fff!important}.ps-bundle-popular,.ps-bundle-save{background:${hex}!important;border-color:${hex}!important}.ps-bundle-card[aria-pressed=true]{border-color:${hex}!important;background:${soft}!important}html body .add-to-cart-button.button-custom,html body .sticky-add-to-cart__bar .sticky-add-to-cart__button,html body .cmp-btn,html body .presela-faq__purchase-button{background:${hex}!important;border-color:${hex}!important;color:#fff!important}</style><script id="pt-color-js">${js}</script>`;
   if (!chrome) return { t: out, css: css.replace(/header \.header-logo img[\s\S]*?#cart-drawer button\[name=checkout\]\{[^}]*\}/, '').replace(/<script[\s\S]*<\/script>/, '') };
   return { t: out, css };
@@ -192,7 +198,14 @@ export const shopImage = (name) => (name ? `shopify://shop_images/${name}` : '')
 /** Your template in, a full copy out for one product. Everything on it stays. Only the product's own parts are filled in. */
 /** Can the full copy be used? Templates without your Universal Pro parts get their own page plus simple sections under it. */
 const isPresela = (t) => { const info = Object.values(t.sections?.main?.blocks || {}).find((b) => b.type === '_product-details'); return !!info && ['buy-buttons'].every((k) => Object.values(info.blocks || {}).some((b) => b.type === k)); };
-export function buildTemplate(base, opts) {
+export function buildTemplate(base, opts) { const t = build(base, opts); if (opts.rev) stamp(t, opts.rev); return t; }
+/** A hidden note with the version, so the tool can tell for sure which version Shopify is showing. */
+function stamp(t, rev) {
+  const spots = [], walk = (o) => { if (o?.disabled) return; if (o?.type === 'custom-liquid' && typeof o.settings?.custom_liquid === 'string') spots.push(o); for (const k of o?.block_order || Object.keys(o?.blocks || {})) walk(o.blocks[k]); }; for (const k of t.order || []) walk(t.sections[k]);
+  let x = 5381; for (const c of JSON.stringify(t)) x = ((x * 33) ^ c.codePointAt(0)) >>> 0; const mark = `<!--pt:${rev}-${x.toString(36)}-->`; const at = spots.find((o) => !/pt-samples/.test(o.settings.custom_liquid)); if (at) at.settings.custom_liquid = mark + at.settings.custom_liquid; return mark;
+}
+export const MARK_RE = /<!--pt:(\d+)-([a-z0-9]+)-->/;
+function build(base, opts) {
   if (opts.look === 'store') return buildAny(base, opts); if (Object.hasOwn(LOOKS, opts.look) || HOLIDAY.test(opts.look)) return buildPresela(base, opts);
   if (isPresela(base)) try { return buildPresela(base, opts); } catch { /* missing a part, so use the simple way */ } return buildAny(base, opts);
 }
@@ -204,7 +217,7 @@ export function tryLook(base, look, settings) {
 
 const block = (html) => ({ type: 'custom-liquid', settings: { custom_liquid: html } });
 /** Any theme. Uses the "Custom liquid" section, which Shopify's own themes all have. */
-function buildAny(base, { page, settings, reviews, images, options, videos = [], samples = [] }) {
+function buildAny(base, { page, settings, reviews, images, options, guide, look, videos = [], samples = [] }) {
   const t = structuredClone(base), S = t.sections; if (!S?.main || !t.order?.includes('main')) throw new Error("This theme's product page can't be copied. Ask Claude for help.");
   const range = days(settings), css = '<style>.pt{max-width:1000px;margin:0 auto;padding:22px 18px;font-size:18px;line-height:1.55}.pt h2{margin:0 0 10px;font-size:28px;line-height:1.2}.pt p{margin:0 0 10px}.pt-two{display:grid;gap:22px;align-items:center}.pt img{display:block;width:100%;height:auto;border-radius:12px}.pt details{border-top:1px solid rgba(128,128,128,.35);padding:14px 0}.pt summary{font-weight:700;cursor:pointer}.pt details p{margin:10px 0 0}.pt blockquote{margin:0 0 14px;padding:16px;border:1px solid rgba(128,128,128,.35);border-radius:12px}@media(min-width:750px){.pt-two{grid-template-columns:1fr 1fr}}</style>', add = [];
   const put = (id, name, html) => { S[id] = { ...block(id === 'pt_samples' ? html : css + html), name }; add.push(id); };
@@ -212,16 +225,17 @@ function buildAny(base, { page, settings, reviews, images, options, videos = [],
   (page.sections || []).forEach((s, i) => put(`pt_story_${i + 1}`, `Picture + words ${i + 1}`, `<div class="pt pt-two"><div>${images[s.asset_id] ? `<img src="{{ '${images[s.asset_id].replace(/[^\w. -]/g, '')}' | file_img_url: '1000x' }}" alt="" loading="lazy">` : ''}</div><div><h2>${esc(clean(s.heading))}</h2>${paras(s.body)}</div></div>`));
   (page.videos || []).forEach((v, i) => { const html = videoHtml(v, videos, images); if (html) put(`pt_video_${i + 1}`, `Videos ${i + 1}`, html); });
   const cmp = page.compare; if (cmp?.rows?.length && !o.off.includes('compare')) put('pt_compare', 'Us vs them', `<div class="pt"><h2>${esc(clean(cmp.heading))}</h2><table style="width:100%;border-collapse:collapse"><tr><th></th><th>Ours</th><th>${esc(clean(cmp.theirs))}</th></tr>${cmp.rows.slice(0, 8).map((r) => `<tr><th style="text-align:left;padding:10px 6px">${esc(clean(r.what))}</th><td style="padding:10px 6px">✓ ${esc(clean(r.ours))}</td><td style="padding:10px 6px">✗ ${esc(clean(r.theirs))}</td></tr>`).join('')}</table></div>`);
-  const slots = options?.reviews === 'slots', picked = pickReviews(reviews), mine = slots ? [...picked.top, ...picked.bottom] : (reviews || []).filter((r) => r.is_real).slice(0, 12);
+  const slots = options?.reviews === 'slots', picked = pickReviews(reviews, guide), mine = slots ? [...picked.top, ...picked.bottom] : (reviews || []).filter((r) => r.is_real).slice(0, 12);
   if (mine.length || slots) put('pt_reviews', slots ? `Reviews, ${mine.length} of 8` : 'Reviews', `<div class="pt" data-pt-rv="${mine.length}"${mine.length ? '' : ' hidden'}><h2>What buyers say</h2>${mine.map((r) => `<blockquote><div aria-label="${r.rating} out of 5 stars">${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</div>${paras(r.body)}<b>${esc(clean(r.name))}</b></blockquote>`).join('')}</div>`);
   const smp = slots && sampleSection(samples, { plain: mine.length }); if (smp) put('pt_samples', `Sample reviews (${smp.count}, private preview only)`, smp.html);
   put('pt_promise', 'Guarantee', '<div class="pt"><h2>30-day money-back guarantee</h2><p>Not happy with it? Contact us within 30 days of delivery and we will help you with your return and refund.</p></div>');
   const faqs = [...(page.faqs || []), { q: 'When will I get it?', a: `We ship within ${settings.ship_hours} hours. Delivery takes ${range} days. We email you a tracking link.` }, { q: "What if I don't like it?", a: 'You have 30 days to send it back. Contact us and we will help.' }].slice(0, 8);
   put('pt_faq', 'Questions', `<div class="pt"><h2>Questions? We have answers</h2>${faqs.map((f) => `<details><summary>${esc(clean(f.q))}</summary>${paras(f.a)}</details>`).join('')}</div>`);
-  t.order.splice(t.order.indexOf('main') + 1, 0, ...add); return t;
+  t.order.splice(t.order.indexOf('main') + 1, 0, ...add); if (o.color === 'blue' || look === 'store') return t; // other themes keep their own colors
+  const p = paint(t, hexFor(o.color), o.chrome ?? isOn(settings, 'b_chrome')); p.t.sections.pt_color = { ...block(p.css), name: 'Page color' }; p.t.order.push('pt_color'); return p.t;
 }
 
-function buildPresela(base, { page, settings, reviews, images, keepCount, options, typed, videos = [], samples = [] }) {
+function buildPresela(base, { page, settings, reviews, images, keepCount, options, typed, guide, videos = [], samples = [] }) {
   const need = (o, k, what) => { if (!o?.[k]) throw new Error(`Your template changed: "${what || k}" is missing. Ask Claude to update the tool.`); return o[k]; };
   // A true copy: every setting, notice and number stays exactly as it is on the template. Only the "delivery by" date is set, from Settings (5 days).
   const t = structuredClone(base);
@@ -250,7 +264,7 @@ function buildPresela(base, { page, settings, reviews, images, keepCount, option
   const css = t.order.indexOf('presela_story'); t.order.splice((css >= 0 ? css : t.order.indexOf('main')) + 1, 0, ...story);
 
   const mine = (reviews || []).filter((r) => r.is_real).slice(0, 12), box = Object.values(S).flatMap((x) => Object.values(x.blocks || {})).find((b) => b.type === 'presela-customer-reviews');
-  if (options?.reviews === 'slots') placeReviews(info, box, reviews, typed);
+  if (options?.reviews === 'slots') placeReviews(info, box, reviews, typed, guide);
   else if (box && mine.length) { const ids = mine.map((r, i) => { const k = `pt_review_${i + 1}`; box.blocks[k] = { type: '_presela-review', settings: { rating: r.rating, show_title: false, title: '', text: paras(r.body), name: clean(r.name), verified: false, verified_label: '', date: clean(r.review_date) } }; return k; }); box.block_order = [...ids, ...box.block_order]; }
 
   const faq = Object.values(S).find((x) => x.type === 'presela-product-faq'); if (!faq) throw new Error('Your template changed: the questions are missing. Ask Claude to update the tool.');
@@ -277,7 +291,7 @@ function buildPresela(base, { page, settings, reviews, images, keepCount, option
   }
   if (options?.reviews === 'slots') { const q = Object.values(info.blocks).find((b) => b.type === 'presela-quick-reviews'), smp = sampleSection(samples, { top: q ? [1, 2, 3].filter((i) => q.settings['text_' + i]).length : 3, bottom: box ? box.block_order.length : 5 }); if (smp) { S.pt_samples = { ...block(smp.html), name: `Sample reviews (${smp.count}, private preview only)` }; t.order.push('pt_samples'); } }
   if (color === 'blue') return t;
-  const p = paint(t, hex, isOn(settings, 'b_chrome')), P = p.t.sections.main.blocks, host = Object.values(P).flatMap((b) => Object.values(b.blocks || {})).flatMap((b) => [b, ...Object.values(b.blocks || {})]).find((b) => b.type === 'custom-liquid');
+  const p = paint(t, hex, options.chrome ?? isOn(settings, 'b_chrome')), P = p.t.sections.main.blocks, host = Object.values(P).flatMap((b) => Object.values(b.blocks || {})).flatMap((b) => [b, ...Object.values(b.blocks || {})]).find((b) => b.type === 'custom-liquid');
   if (host) host.settings.custom_liquid = p.css + host.settings.custom_liquid; else { p.t.sections.pt_color = { ...block(p.css), name: 'Page color' }; p.t.order.push('pt_color'); }
   return p.t;
 }

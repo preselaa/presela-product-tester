@@ -11,7 +11,15 @@ export function makeSamples(seed = 1) {
   let s = (Math.abs(Math.floor(seed)) % 2147483646) + 1; const mix = (list) => { const a = [...list]; for (let i = a.length - 1; i > 0; i--) { s = (s * 48271) % 2147483647; const j = s % (i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const names = mix(NAMES), dates = mix(DATES); return [...mix(SHORT).slice(0, 3), ...mix(LONG).slice(0, 5)].map((text, i) => ({ sample: true, name: names[i], date: dates[i], text }));
 }
-export const samplesOf = (product) => (Array.isArray(product?.sample_reviews) && [0, 8].includes(product.sample_reviews.length) ? product.sample_reviews : makeSamples(parseInt(String(product?.id || '1').replace(/\D/g, '').slice(0, 8), 10) || 1));
+export const samplesOf = (product) => { const l = product?.sample_reviews; return Array.isArray(l) && l.length === 8 && !l.some((x) => x.edited || x.guide) || !Array.isArray(l) ? guideSamples(product, l || []) || stored(product) : stored(product); };
+const stored = (product) => (Array.isArray(product?.sample_reviews) && [0, 8].includes(product.sample_reviews.length) ? product.sample_reviews : makeSamples(parseInt(String(product?.id || '1').replace(/\D/g, '').slice(0, 8), 10) || 1));
+/** Placeholder words made from the buyer study. Each one says what a real review in that spot should talk about, in 8 different lengths. It is never written as a customer. */
+export function guideSamples(product, old = []) {
+  const g = product?.review_guide?.spots; if (!Array.isArray(g) || g.length < 8) return null;
+  const base = old.length === 8 ? old : makeSamples(Date.now() % 1e6), end = (s) => { const x = String(s || '').trim(); return x && !/[.!?]$/.test(x) ? `${x}.` : x; }, now = new Date(), from = (i) => new Date(now - (6 + (i * 11 + now.getDate()) % 38) * 864e5).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+  const say = [(s) => [s.topic], (s) => [s.topic], (s) => [s.topic], (s) => [s.topic, s.why, ...s.questions], (s) => [s.topic, s.why], (s) => [s.why, s.topic, s.questions[0]], (s) => [s.topic], (s) => [s.why, s.topic, ...s.questions]];
+  return g.slice(0, 8).map((s, i) => ({ sample: true, guide: true, made: now.toISOString().slice(0, 10), name: base[i].name, date: `Ordered ${from(i)}`, text: `${end(s.reason)} ${say[i](s).map(end).join(' ')}`.slice(0, 900) }));
+}
 /** True for a sample, also one that was edited in the app. Used so a sample can never be saved or built as a real review. */
 export const isSample = (text, product) => { const t = flat(text), a = new Set(t.split(' ')); return t.length > 0 && [...SHORT, ...LONG, ...(product?.sample_reviews || []).map((r) => r.text)].some((x) => { const y = flat(x); if (y === t) return true; const b = new Set(y.split(' ')), same = [...a].filter((w) => b.has(w)).length; return b.size > 6 && same / (a.size + b.size - same) > 0.6; }); }; // a light edit is still a sample
 
