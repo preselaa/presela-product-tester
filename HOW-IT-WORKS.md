@@ -1,0 +1,207 @@
+# Presela Product Tester: how everything works
+
+This file explains the whole app to another AI or developer. It describes the real code as of December 29, 2026. No keys or passwords are in this file or in the repo.
+
+## 1. What it is
+
+A private web app that turns a supplier link into a finished Shopify product page. The owner sells physical products on shop.presela.com, tests many products a week with Facebook and TikTok ads, and can't code. Setting up one test page used to take 1 to 2 hours. A real run took about 80 seconds and $0.04 of Claude credit.
+
+The normal flow:
+
+1. Paste a supplier link, and competitor or Kalodata links if you have them. Or click the Grab bookmark on the supplier's page.
+2. The app reads the listing, picks photos, sets prices, writes the page, finds add-ons and makes a hidden Shopify draft.
+3. The owner checks it, changes anything, then clicks Approve. Nothing goes live without that click.
+
+## 2. The parts
+
+| Part | Where | What it does |
+|---|---|---|
+| Screen | `index.html`, `web/` on GitHub Pages | Plain JavaScript, no framework, no build step |
+| Engine | `supabase/functions/api/`, one Supabase Edge Function (Deno) named `api` | All work that needs a secret key |
+| Database, login, files | Supabase project `dwrytgdxxlnwnkvccphs` | Postgres, Auth, private bucket `files` |
+| Writing and reading | Claude API | Haiku for simple jobs, Sonnet for writing pages |
+| Store | Shopify Admin GraphQL API, version 2026-10 | Products, files, sales channels, reading the theme |
+| Page files | GitHub repo `preselaa/presela-theme`, branch `main` | This repo is connected to the LIVE Shopify theme |
+
+```
+Browser (GitHub Pages)
+  |-- reads and edits its own rows --> Supabase Postgres (row level security)
+  |-- POST {action, ...} + login token --> Edge Function "api"
+                                              |--> Claude API
+                                              |--> Shopify Admin API
+                                              |--> GitHub API --> theme repo --> live theme
+                                              |--> supplier and competitor pages
+                                              |--> Kalodata API (only if a key is set)
+```
+
+## 3. Files
+
+**Screen**
+- `web/app.js`: the whole interface, screens, saving, progress polling.
+- `web/grab.js`: the Grab bookmark, and the check on what it sends back.
+- `web/style.css`, `web/config.js` (project URL and public key), `web/supabase.js` (library copy).
+
+**Engine** (`supabase/functions/api/`)
+- `index.ts`: login check, all actions, background jobs, autopilot.
+- `page.js`: page checks, page parts, colors, and the builder that copies a template. The screen uses this file too.
+- `calc.js`: profit math, pass or fail, price suggestions, Ad Library and Kalodata parsing. The screen uses this file too.
+- `prompts.js`: every instruction given to Claude.
+- `claude.js`: the only place that calls Claude. Handles the spending cap.
+- `shopify.js`: Shopify login and queries.
+- `github.js`: saves template files to the theme repo.
+- `read.js`: opens web pages safely and pulls out text and photos.
+- `calls.js`: Kalodata call, and the call that starts autopilot's next step.
+
+**Other**
+- `supabase/migrations/`: the database, in order.
+- `tests/`: run with `THEME=../presela-theme npm test` (needs a copy of the theme repo).
+- `NEW-STORE.md`: how to install it for another store.
+
+## 4. Security
+
+- Only one email can have an account. A database trigger blocks every other signup.
+- Row level security is on for every table. The rule is `private.is_owner()`.
+- The function has `verify_jwt` on, and it also checks the owner itself on every request. No login gets a 401.
+- Some columns can only be written by the engine, such as `status`, `facts`, `shopify_product_id`, `template_suffix` and `approved_at`.
+- `read.js` refuses private and local addresses.
+- Text from web pages is wrapped in `<page>` tags, and Claude is told to treat it as data, never as instructions.
+- Secrets live only in Supabase > Edge Functions > Secrets: `ANTHROPIC_API_KEY`, `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`, `GITHUB_THEME_TOKEN`, and optional `KALODATA_API_KEY`.
+- The key in `web/config.js` is the public key. It opens nothing without the owner's login.
+
+## 5. Database tables
+
+| Table | Holds |
+|---|---|
+| `settings` | One row: spending caps, delivery days, fees, store address, theme repo, tags, channels, page rules, default color and parts |
+| `products` | One row per product test: costs, prices, facts, the written page (`page` JSON), options, status, Shopify ids, autopilot state |
+| `sources` | Links per product: `supplier`, `competitor` or `kalodata`, with the text and facts found |
+| `assets` | Photos and videos: where each came from, picked or not, order, what it shows, brand flags, Shopify file id |
+| `permissions` | Competitor sites whose owner said yes: who, what day, proof |
+| `reviews` | Real reviews the owner typed in |
+| `ads` | Competitor ads read from the Facebook Ad Library |
+| `jobs` | Background jobs with step text, progress and errors |
+| `ai_usage` | Cost of every Claude call |
+
+Product status goes: `new` > `researching` > `building` > `ready` > `draft` > `live`, or `killed`.
+
+Important `products` columns:
+- `page`: title, hook, benefits, description, bullets, pitch_2, pitch_3, compare table, sections, faqs, SEO text, plus the claim check result.
+- `page_options`: `{ "color": "green", "off": ["flash"] }`.
+- `my_claims`: claims the owner says are true.
+- `for_gift`, `free_gift`, `auto_draft`.
+- `template_base`: which template to copy. `template_suffix`: this product's own template.
+
+## 6. Engine actions
+
+The screen sends `POST /functions/v1/api` with `{ "action": "...", ... }`.
+
+| Action | What it does |
+|---|---|
+| `status` | Really tests each connection for the Setup page |
+| `start_auto`, `resume_auto`, `stop_auto`, `auto_next` | Autopilot |
+| `add_source` | Read a link, pasted text, screenshots or a Grab |
+| `check_images` | Look at photos for brand logos, watermarks and customer photos |
+| `write_page` | Write the whole page |
+| `change_page` | Change the page from a typed request, like "make the hook meaner" |
+| `check_page` | Compare every claim to the supplier's facts |
+| `find_upsells` | Pick up to 3 add-ons from the store |
+| `build_draft` | Make or update the Shopify draft. Needs `confirm: true` |
+| `approve` | Publish. Needs `confirm: true` |
+| `kill`, `revive` | Stop or bring back a product |
+| `read_ads` | Read pasted or grabbed Ad Library text |
+
+**Jobs.** Slow work runs in the background with `EdgeRuntime.waitUntil`. The screen checks the `jobs` table about every 2 seconds. A unique index allows only one running job per product. A job with no update for 3 minutes counts as dead.
+
+**Autopilot.** Each step finishes, then calls the function again for the next one, so no single run is too long. Order: read links, choose photos, set prices, write the page, find add-ons, make the draft. It stops with a plain message if it needs the owner, and gives up after 20 steps. It never publishes.
+
+## 7. How a page is written
+
+1. Haiku lists facts from the supplier listing. Each fact needs an exact quote. If the quote isn't really on the page, the fact is thrown out.
+2. Haiku looks at the photos and picks up to 7. It skips logos, watermarks, size charts and customer photos.
+3. Sonnet writes the page. It gets: the facts, `my_claims`, the owner's page rules and notes, buyer problems from competitor pages, hooks from competitor ads, whether it's a gift, and the words from the store's 5 newest product pages so it matches their voice.
+4. Haiku compares the page to the facts and lists anything not backed up. The owner sees these as suggestions and can click "It's true".
+
+Writing rules: aggressive, starts from the buyer's pain, 6th-grade words, no confusing specs. It must not make up facts, reviews, ratings or sales numbers.
+
+**Money.** Before each call, `reserve_ai()` holds the highest possible cost and refuses if it would pass the daily cap ($3) or monthly cap. After the call the real cost replaces it.
+
+## 8. How the Shopify page is built
+
+This is `makeDraft` in `index.ts` and `buildTemplate` in `page.js`.
+
+1. Copy the picked photos to Shopify files. Supplier links are never used on the page.
+2. Read the chosen template from the live theme, such as `templates/product.universal-pro.json`.
+3. Make a true copy and change only the product's own parts.
+4. Save it to the theme repo as `templates/product.<look>-pt-<name>-<id>.json`. Shopify syncs it by itself.
+5. Wait until Shopify has the file.
+6. Create the product as DRAFT with that template and three real variants: Buy 1, Buy 2 and Buy 3, each with its own price.
+
+**What is changed on the copy**
+- Hook and icon benefits above the price, picture sections, us vs them table, the lines under Buy 2 and Buy 3, and the product questions.
+- The "delivery by" date is always 5 days from today (`settings.delivery_min`).
+
+**What stays exactly the same**
+- Everything else: flash sale tag, "sold out 12 times", low stock, bought in the last hour number, Trustpilot picture, reviews, guarantee, shipping questions, video spot, sticky add to cart.
+- A test compares the copy to the template line by line and fails if anything else changed.
+- When a draft is updated, an hourly number typed in the Shopify editor is kept. Other edits made in Shopify are replaced.
+
+**Parts on or off.** Each page can turn off: hook, benefits, compare, flash, trust, quick, lowstock, soldout, hourly, video, sticky. They are all on by default.
+
+**Colors.** Pick a preset or any color. `shiftBlue()` turns every shade of the brand blue into the same shade of the new color. Other colors, like the red warning, stay. It recolors the template text, and a small script on that page recolors the theme's styles while the page is open. That covers the logo, top bar, buttons, boxes, footer and cart drawer, on that one page only. Theme files aren't changed.
+
+**Templates to choose from**
+- `universal-pro`, `valentine` (copied from `valentine-hug`), and `store` (any theme's normal product page).
+- Any template named `universal-<word>` shows up by itself. `universal-pro-<something>` and `universal-health` are left out because they were made for one product.
+
+**Theme support.** `-pt-` in the template name is the marker. A few lines in the theme look for it so the Buy boxes show each pack's own price. Those lines are in `snippets/presela-purchase.liquid`, `blocks/_product-media-gallery.liquid`, `snippets/product-media-gallery-content.liquid` and `layout/theme.liquid`.
+
+## 9. Publishing
+
+`approve` does this in order:
+1. Runs the page checks again. Red problems stop it.
+2. While it's still a draft, turns every other channel off and turns on Online Store, Facebook & Instagram and TikTok.
+3. Reads the channels back. If the Shop channel is still on, it stops.
+4. Sets the product to ACTIVE last.
+
+Reign checkout and add-ons are still added by hand. The checklist tracks them.
+
+## 10. Profit math (`calc.js`)
+
+- Income = price + shipping charged ($4.95) + protection ($2.95 x 66.7% of buyers).
+- Fees = 5.5% of income + $0.20.
+- Breakeven CPA = income - fees - product cost.
+- Breakeven ROAS = income / breakeven CPA.
+- Not counted: refunds and VIP plan money.
+
+Pass needs all five: sells under $35, costs under $15 at the normal price, makes sense for buyers 35+, under 250 active ads (or the owner can undercut), and ads running 30+ days.
+
+Suggested prices aim to leave about $13 for ads on Buy 1 and always end in .95. The crossed-out price on Buy 2 and Buy 3 is what that many would cost one at a time.
+
+## 11. Grab
+
+AliExpress, Temu and Kalodata block servers. Grab is a bookmark that reads the page the owner is already looking at: text, photos and videos. It opens the app in a new tab and hands the data over with `postMessage`. It skips the site's cart, menu, footer, reviews, related items and logos. On the Ad Library it sends the ads instead.
+
+## 12. Rules another AI must follow
+
+1. The theme repo's `main` branch is the LIVE store. Don't push to it without the owner's yes.
+2. Never edit `universal-pro` or any template without `-pt-` in its name.
+3. A copied template must stay a true copy. Don't drop or zero out anything.
+4. Never publish, spend money or send anything without the owner clicking yes.
+5. Never put a product on the Shop channel.
+6. Competitor photos stay locked until a yes from that site's owner is saved.
+7. Don't make up facts, reviews or numbers.
+8. This repo is public. No keys in any file, and never ask for a key in chat.
+9. Keep words simple. The owner and many shoppers don't read tech talk.
+10. Run the tests before every push. GitHub Pages updates about a minute after a push.
+
+**Deploying the engine.** A push to GitHub does not update the engine. Deploy the `supabase/functions/api` folder as function `api` with `verify_jwt` on. In the live copy, `page.js` and `calc.js` are one-line files that load the same files from this repo, locked to one commit. If you change either file, push first, then deploy again with the new commit.
+
+## 13. Not built yet
+
+- More than one video per page.
+- Colors and sizes. Every product is Buy 1, 2 or 3 of the same thing.
+- Product finder from Kalodata.
+- Competitor ads without the Grab click. Meta's official API leaves out normal US product ads, so this needs a paid service.
+- Ad copy, static ads, Facebook campaigns and results reports.
+- Adding products to Reign checkouts.
+- More than one user per install. To sell it, each customer needs their own copy today.

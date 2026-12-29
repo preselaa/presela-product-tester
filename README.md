@@ -2,6 +2,8 @@
 
 Paste a supplier link, pick photos, check the page, and make a Shopify draft.
 
+**Full explanation: [HOW-IT-WORKS.md](HOW-IT-WORKS.md)**
+
 - **Screen:** `index.html` and `web/`, served by GitHub Pages.
 - **Engine:** `supabase/functions/api`, one Supabase edge function. Every request must come from the signed-in owner.
 - **Database:** `supabase/migrations`. Row level security is on for every table.

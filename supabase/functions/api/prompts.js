@@ -17,7 +17,8 @@ BE AGGRESSIVE
 - WHO BUYS says if this is a gift. For a gift: talk to the giver, about the look on that person's face, and make the answers about giving it. If not a gift: never call it a gift.
 HOW TO WRITE
 - 6th-grade words. Talk like a real person to one buyer. Seniors must get it right away.
-- No specs people won't get (mm, mAh, RPM, lumens). Say what it means for them instead.
+- No specs people won't get (mm, mAh, RPM, lumens, watts, volts, ABS). Never print the number or the word. Say what it means for them, like "costs almost nothing to run" or "tough plastic".
+- Plain text only. No ** or other marks.
 - No links, no emojis, no colons like "Today only:", no "like X but Y", no dashes in the middle of sentences.
 - OWNER'S RULES and OWNER'S NOTES are from the store owner. They beat every style rule here. They can add facts only when they plainly state one.
 - STORE'S OWN PAGES show how this owner likes a page to sound. Match that voice and shape. Their facts are about other products, so never use them.
@@ -33,7 +34,7 @@ WHAT TO WRITE
 - description: first line is a bold punch at the problem, under 14 words. Then a new line with 1 or 2 short sentences. Under 40 words in total.
 - bullets: 5 or 6. bold is 2 to 5 words. text is under 12 words and says what that means for them. Do not repeat the benefits word for word.
 - pitch_2 and pitch_3: a reason to grab two or three, under 7 words, like "One for each bathroom". No savings or prices.
-- compare: an us against them table. heading picks a fight with the old way, under 8 words. theirs is 1 to 3 words for the ordinary kind, like "Old mops". rows: 5 or 6. what is 1 to 3 words, ours and theirs are under 6 words each. ours must come from the FACTS. theirs is what an ordinary cheap or old way is commonly like, never about a named brand. No rows about shipping, refunds or price.
+- compare: an us against them table. heading picks a fight with the old way, under 8 words. theirs is 1 to 3 words for the ordinary kind, like "Old mops". rows: 5 or 6. what is 1 to 3 words, ours and theirs are under 6 words each. ours must come from the FACTS. theirs is what an ordinary cheap or old way is like, said flat out in plain words, never about a named brand. No "often", "can be" or "usually". No rows about shipping, refunds or price.
 - sections: exactly 3, each on a different pain or payoff. Each has a heading (under 8 words), a body (under 35 words) and photo_number, the photo that best matches. Use a different photo each time when you can.
 - faqs: exactly 4. Pick the 4 biggest reasons a buyer would NOT buy this product, such as will it work for me, is it hard to use, will it last, does it fit, is it worth it over a cheap one. Ask each one the way a doubtful buyer would say it. Answer in 1 to 3 short sentences: a straight answer first, then the fact that proves it, then what it means for them. Leave out any doubt the FACTS cannot answer and pick another. No delivery or refund questions.
 - If there is a CHANGE TO MAKE, start from CURRENT PAGE. Change what it asks for and whatever must change with it. Copy everything else word for word.
