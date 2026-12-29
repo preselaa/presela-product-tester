@@ -35,3 +35,4 @@ dialog{border:0;border-radius:16px;padding:22px;width:min(94vw,520px);max-height
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .note.ok{background:var(--goodbg)}.note.bad{background:var(--badbg)}.note.wrn{background:var(--warnbg)}#job:empty{display:none}label input,label textarea,label select{font-weight:400}.card.pc{padding:0}
 code{background:var(--info);padding:4px 8px;border-radius:6px;font-size:15px}ol li{padding-left:4px}
+@media(max-width:560px){.top>div{gap:12px;padding:10px 12px}.top a{white-space:nowrap;font-size:16px}.top .sp{font-size:13px}}
