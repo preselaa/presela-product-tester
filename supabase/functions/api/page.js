@@ -35,7 +35,35 @@ export const ICONS = ['bolt', 'lightbulb', 'moon', 'sun', 'plug', 'battery-full'
 export const PARTS = { hook: 'Big hook above the price', benefits: 'Benefits with icons', compare: 'Us vs them table', flash: 'Flash sale tag', trust: 'Trustpilot picture', quick: 'Short reviews at the top', lowstock: 'Low stock line', soldout: 'Sold out 12 times notice', hourly: 'Bought in the last hour', video: 'Video under the dropdowns', sticky: 'Sticky add to cart' };
 export const COLORS = { blue: ['Same as template', '#19376a'], black: ['Black', '#1c2025'], green: ['Green', '#0b5a4b'], red: ['Red', '#a51d2d'], pink: ['Pink', '#b0386a'], purple: ['Purple', '#4b2a86'], orange: ['Orange', '#b4480b'], teal: ['Teal', '#0b6170'] };
 /** Your choices for every page, with this page's own choices on top. */
-export const optionsFor = (settings, product) => { const o = { color: 'blue', off: [], ...(settings?.page_options || {}), ...(product?.page_options || {}) }; return { color: COLORS[o.color] || /^#[0-9a-f]{6}$/i.test(o.color) ? o.color : 'blue', off: (Array.isArray(o.off) ? o.off : []).filter((k) => PARTS[k]) }; };
+export const optionsFor = (settings, product) => { const o = { color: 'blue', off: [], ...(settings?.page_options || {}), ...(product?.page_options || {}) }; return { color: COLORS[o.color] || /^#[0-9a-f]{6}$/i.test(o.color) ? o.color : 'blue', off: (Array.isArray(o.off) ? o.off : []).filter((k) => PARTS[k]), reviews: o.reviews === 'template' ? 'template' : 'slots' }; };
+
+/** 3 short reviews at the top and 5 longer ones at the bottom. Only real ones are used. Empty spots get a sample that can never go live. */
+export const SAMPLE = 'SAMPLE REVIEW';
+const SAMPLE_TOP = ['A short one goes here. One sentence is perfect.', 'Another short one goes here.', 'One more short one. Pick somebody who sounds different from the first two.'];
+const SAMPLE_BOTTOM = ['A long one goes here. Four or five sentences works best in this spot. Look for a buyer who tells the whole story: what was bugging them, what they tried before, and what changed after it came. Keep their own words, even the messy ones.', 'A medium one goes here. Two sentences is about right.', 'A medium long one goes here. Three sentences works well. This is a good spot for someone who bought it as a gift.', 'A shorter one goes here.', 'A long one goes here. Three or four sentences. Look for somebody who was not sure about it at first and then changed their mind, because that answers what other buyers are thinking.'];
+const len = (r) => String(r.body || '').length;
+export function pickReviews(reviews) {
+  const real = (reviews || []).filter((r) => r.is_real), top = real.filter((r) => r.place === 'top' && r.rating === 5).slice(0, 3), auto = real.filter((r) => !r.place).sort((a, b) => len(a) - len(b));
+  for (const r of [...auto]) if (top.length < 3 && r.rating === 5 && len(r) <= 170) { top.push(r); auto.splice(auto.indexOf(r), 1); } // the top cards always show 5 stars
+  const fixed = real.filter((r) => r.place === 'bottom').slice(0, 5), more = auto.reverse().slice(0, 5 - fixed.length), mixed = [0, 3, 1, 4, 2].map((i) => more[i]).filter(Boolean); // long, short, long, short
+  return { top, bottom: [...fixed, ...mixed].slice(0, 5) };
+}
+export const samplesLeft = (templateText) => Math.max(...[SAMPLE, 'Sample name', '"Order date"'].map((x) => String(templateText || '').split(x).length - 1)); // also catches a real review left with the sample name or date
+/** Reviews you typed over a sample in the Shopify editor. They are kept when the draft is updated. */
+export function typedReviews(old) {
+  const all = Object.values(old?.sections || {}), quick = all.flatMap((s) => Object.values(s.blocks || {})).flatMap((b) => Object.values(b.blocks || {})).find((b) => b.type === 'presela-quick-reviews'), box = all.flatMap((s) => Object.values(s.blocks || {})).find((b) => b.type === 'presela-customer-reviews');
+  const mine = Number((quick?.name || '').match(/\((\d) from the app\)/)?.[1] ?? 3), top = [1, 2, 3].slice(mine).map((i) => ({ name: quick.settings['name_' + i], date: quick.settings['date_' + i], text: quick.settings['text_' + i], verified: quick.settings['verified_' + i] })).filter((r) => r.text && !r.text.includes(SAMPLE));
+  return { top, bottom: (box?.block_order || []).filter((k) => /^pt_rv_/.test(k)).map((k) => box.blocks[k].settings).filter((s) => s.text && !s.text.includes(SAMPLE)) };
+}
+function placeReviews(info, box, reviews, typed) {
+  const { top, bottom } = pickReviews(reviews), quick = Object.values(info.blocks).find((b) => b.type === 'presela-quick-reviews');
+  if (quick) { quick.name = `Short reviews (${top.length} from the app)`; quick.settings.use_product_reviews = false; const rows = [...top.map((r) => ({ name: clean(r.name), date: clean(r.review_date), text: clean(r.body), verified: !!r.verified })), ...(typed?.top || [])];
+    for (const i of [0, 1, 2]) { const r = rows[i] || { name: 'Sample name', date: 'Order date', text: `${SAMPLE}. ${SAMPLE_TOP[i]}`, verified: false }; Object.assign(quick.settings, { [`name_${i + 1}`]: r.name, [`date_${i + 1}`]: r.date, [`text_${i + 1}`]: r.text, [`verified_${i + 1}`]: r.verified }); } }
+  if (box) { box.blocks = {}; box.block_order = []; const put = (k, settings) => { box.blocks[k] = { type: '_presela-review', settings }; box.block_order.push(k); };
+    bottom.forEach((r, i) => put(`pt_real_${i + 1}`, { rating: r.rating, show_title: false, title: '', text: paras(r.body), name: clean(r.name), verified: !!r.verified, verified_label: 'Verified customer', date: clean(r.review_date) }));
+    (typed?.bottom || []).slice(0, 5 - box.block_order.length).forEach((s, i) => put(`pt_rv_${i + 1}`, s));
+    for (let i = box.block_order.length; i < 5; i++) put(`pt_rv_${i + 1}_s`, { rating: 5, show_title: false, title: '', text: `<p>${SAMPLE}. ${SAMPLE_BOTTOM[i]}</p>`, name: 'Sample name', verified: false, verified_label: 'Verified customer', date: 'Order date' }); }
+}
 /** The real color for a choice. Light picks are darkened until white words on them are easy to read. */
 export const hexFor = (color) => { if (COLORS[color]) return COLORS[color][1]; let h = String(color).toLowerCase(); const lum = (x) => [1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
   for (let i = 0; i < 30 && 1.05 / (lum(h) + 0.05) < 4.5; i++) h = '#' + [1, 3, 5].map((k) => Math.round(parseInt(h.slice(k, k + 2), 16) * 0.93).toString(16).padStart(2, '0')).join(''); return h; };
@@ -143,7 +171,7 @@ function buildAny(base, { page, settings, reviews, images, options }) {
   const o = options || { color: 'blue', off: [] }, top = hookHtml(page, o.off, hexFor(o.color)); if (top) put('pt_hook', 'Hook and benefits', `<div class="pt">${top}</div>`);
   (page.sections || []).forEach((s, i) => put(`pt_story_${i + 1}`, `Picture + words ${i + 1}`, `<div class="pt pt-two"><div>${images[s.asset_id] ? `<img src="{{ '${images[s.asset_id].replace(/[^\w. -]/g, '')}' | file_img_url: '1000x' }}" alt="" loading="lazy">` : ''}</div><div><h2>${esc(clean(s.heading))}</h2>${paras(s.body)}</div></div>`));
   const cmp = page.compare; if (cmp?.rows?.length && !o.off.includes('compare')) put('pt_compare', 'Us vs them', `<div class="pt"><h2>${esc(clean(cmp.heading))}</h2><table style="width:100%;border-collapse:collapse"><tr><th></th><th>Ours</th><th>${esc(clean(cmp.theirs))}</th></tr>${cmp.rows.slice(0, 6).map((r) => `<tr><th style="text-align:left;padding:10px 6px">${esc(clean(r.what))}</th><td style="padding:10px 6px">✓ ${esc(clean(r.ours))}</td><td style="padding:10px 6px">✗ ${esc(clean(r.theirs))}</td></tr>`).join('')}</table></div>`);
-  const mine = (reviews || []).filter((r) => r.is_real).slice(0, 12);
+  const picked = pickReviews(reviews), have = [...picked.top, ...picked.bottom], mine = options?.reviews === 'slots' ? [...have, ...Array.from({ length: 8 - have.length }, (_, i) => ({ rating: 5, name: 'Sample name', body: `${SAMPLE}. ${[...SAMPLE_TOP, ...SAMPLE_BOTTOM][have.length + i]}` }))] : (reviews || []).filter((r) => r.is_real).slice(0, 12);
   if (mine.length) put('pt_reviews', 'Reviews', `<div class="pt"><h2>What buyers say</h2>${mine.map((r) => `<blockquote><div aria-label="${r.rating} out of 5 stars">${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</div>${paras(r.body)}<b>${esc(clean(r.name))}</b></blockquote>`).join('')}</div>`);
   put('pt_promise', 'Guarantee', '<div class="pt"><h2>30-day money-back guarantee</h2><p>Not happy with it? Contact us within 30 days of delivery and we will help you with your return and refund.</p></div>');
   const faqs = [...(page.faqs || []), { q: 'When will I get it?', a: `We ship within ${settings.ship_hours} hours. Delivery takes ${range} days. We email you a tracking link.` }, { q: "What if I don't like it?", a: 'You have 30 days to send it back. Contact us and we will help.' }].slice(0, 7);
@@ -151,7 +179,7 @@ function buildAny(base, { page, settings, reviews, images, options }) {
   t.order.splice(t.order.indexOf('main') + 1, 0, ...add); return t;
 }
 
-function buildPresela(base, { page, settings, reviews, images, keepCount, options }) {
+function buildPresela(base, { page, settings, reviews, images, keepCount, options, typed }) {
   const need = (o, k, what) => { if (!o?.[k]) throw new Error(`Your template changed: "${what || k}" is missing. Ask Claude to update the tool.`); return o[k]; };
   // A true copy: every setting, notice and number stays exactly as it is on the template. Only the "delivery by" date is set, from Settings (5 days).
   const t = structuredClone(base);
@@ -178,7 +206,8 @@ function buildPresela(base, { page, settings, reviews, images, keepCount, option
   const css = t.order.indexOf('presela_story'); t.order.splice((css >= 0 ? css : t.order.indexOf('main')) + 1, 0, ...story);
 
   const mine = (reviews || []).filter((r) => r.is_real).slice(0, 12), box = Object.values(S).flatMap((x) => Object.values(x.blocks || {})).find((b) => b.type === 'presela-customer-reviews');
-  if (box && mine.length) { const ids = mine.map((r, i) => { const k = `pt_review_${i + 1}`; box.blocks[k] = { type: '_presela-review', settings: { rating: r.rating, show_title: false, title: '', text: paras(r.body), name: clean(r.name), verified: false, verified_label: '', date: clean(r.review_date) } }; return k; }); box.block_order = [...ids, ...box.block_order]; }
+  if (options?.reviews === 'slots') placeReviews(info, box, reviews, typed);
+  else if (box && mine.length) { const ids = mine.map((r, i) => { const k = `pt_review_${i + 1}`; box.blocks[k] = { type: '_presela-review', settings: { rating: r.rating, show_title: false, title: '', text: paras(r.body), name: clean(r.name), verified: false, verified_label: '', date: clean(r.review_date) } }; return k; }); box.block_order = [...ids, ...box.block_order]; }
 
   const faq = Object.values(S).find((x) => x.type === 'presela-product-faq'); if (!faq) throw new Error('Your template changed: the questions are missing. Ask Claude to update the tool.');
   const keep = faq.block_order.filter((k) => STORE_FAQ.test(faq.blocks[k].settings.question)).slice(0, 3), old = faq.blocks; faq.blocks = {}; faq.block_order = [];

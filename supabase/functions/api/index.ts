@@ -2,7 +2,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { ask, keyCheck, HAIKU, SONNET, PROMPTS, obj, list, str, bool, int, maybe } from './claude.js';
 import { parseAdLibrary, kindOf, packOld, suggestPrices, parseKalodata, fromKalodataApi } from './calc.js';
-import { ICONS, LOOKS, MARK, optionsFor, fileFor, lookFor, holidayKeys, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
+import { ICONS, LOOKS, MARK, optionsFor, samplesLeft, typedReviews, fileFor, lookFor, holidayKeys, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
 import { domainOf, get, readPage, safeUrl, tidyList, tidyVideos } from './read.js';
 import * as gh from './github.js';
 import { kalodata, nextStep } from './calls.js';
@@ -209,9 +209,11 @@ async function makeDraft(product_id: string, step: Step) {
   const images: Record<string, string> = {}; for (const a of picked) { const url = nodes.find((x) => x.id === a.shopify_file_id)?.image?.url; if (url) { images[a.id] = decodeURIComponent(new URL(url).pathname.split('/').pop()!); must(await db.from('assets').update({ shopify_url: url, shopify_name: images[a.id] }).eq('id', a.id).select('id')); } }
 
   await step("Making this product's own page", 70);
-  const base = JSON.parse(stripHeader(tf[baseFile])); let keepCount: string | undefined;
+  const base = JSON.parse(stripHeader(tf[baseFile])); let keepCount: string | undefined, typed: any;
+  if (old) try { typed = typedReviews(JSON.parse(stripHeader(old.text))); } catch { /* start fresh */ }
   if (old) try { const o = JSON.parse(stripHeader(old.text)).sections.main.blocks['product-details'].blocks; keepCount = (Object.values(o) as any[]).find((x) => x.type === 'presela-hourly-purchases')?.settings.count; } catch { /* start at 0 */ }
-  const text = JSON.stringify(buildTemplate(base, { look: p.template_base, page, settings: c.settings, reviews: c.reviews, images, keepCount, options: optionsFor(c.settings, p) }), null, 2);
+  const text = JSON.stringify(buildTemplate(base, { look: p.template_base, page, settings: c.settings, reviews: c.reviews, images, keepCount, options: optionsFor(c.settings, p), typed }), null, 2);
+  if (live && samplesLeft(text)) throw new Error(`${samplesLeft(text)} review spots are still samples. Add real reviews first. The live page was not changed.`);
   must(await db.from('products').update({ template_suffix: suffix }).eq('id', p.id).select('id'));
   const commit = old && stripHeader(old.text).trim() === text.trim() ? p.theme_commit : await gh.saveTemplate(suffix, text, page.title, old?.sha);
   await step('Waiting for your theme to update', 78);
@@ -294,6 +296,14 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     catch (e) { await db.from('sources').delete().eq('id', source.id); throw e; }
   },
 
+  // Splits a big paste into single reviews. Saves nothing: the owner checks them first.
+  async split_reviews({ product_id, text }) {
+    const t = String(text || '').slice(0, 40000); if (t.trim().length < 10) throw new Say('Paste the reviews first.');
+    const r = await ask(db, { product: isId(product_id) ? product_id : null, purpose: 'Split reviews', model: HAIKU, system: PROMPTS.reviews, maxTokens: 12000, schema: obj({ reviews: list(obj({ name: str, date: str, rating: int, body: str })) }), content: `<page>\n${t.replace(/<\/?page>/gi, '')}\n</page>` });
+    const hay = squash(t), good = r.reviews.filter((x: any) => { const q = squash(x.body); return q.length > 2 && hay.includes(q) && (!x.name || hay.includes(squash(x.name))); }).slice(0, 40); // word for word, or it is thrown out
+    if (!good.length) throw new Say('No reviews found in that text.'); return { reviews: good.map((x: any) => ({ name: x.name.slice(0, 60), date: x.date.slice(0, 40), rating: x.rating >= 1 && x.rating <= 5 ? x.rating : 0, body: x.body.slice(0, 1200) })) };
+  },
+
   async find_upsells({ product_id }) { if (!isId(product_id)) throw new Say('Pick a product first.'); return startJob(product_id, 'upsells', (step) => pickUpsells(product_id, step)); },
 
   async check_images({ product_id }) {
@@ -333,6 +343,9 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     const c = await context(product_id), p = c.product; if (p.status !== 'draft' || !p.shopify_product_id) throw new Say('Make the Shopify draft first.');
     return startJob(product_id, 'publish', async (step) => {
       const stops = checkPage(p.page, c).filter((x: any) => x.level === 'stop'); if (stops.length) throw new Error(`Fix this first: ${stops[0].where}: ${stops[0].msg}`);
+      // Reads the real page file, so reviews changed here or in the Shopify editor both count.
+      const file = `templates/product.${p.template_suffix}.json`, saved = (await shop.themeFiles([file]))[file]; if (!saved) throw new Error('Could not read this page in Shopify. Nothing went live. Try again.');
+      const left = samplesLeft(saved); if (left) throw new Error(`Not live yet. ${left} review spot${left > 1 ? 's are' : ' is'} still a sample. Add real reviews on the Page tab, then update the draft.`);
       if (!p.page.checked_key) { await step('Checking your claims', 10); must(await db.from('products').update({ page: await verify(p, p.page) }).eq('id', p.id).select('id')); }
       must(await db.from('products').update({ approved_at: new Date().toISOString() }).eq('id', p.id).select('id'));
       await step('Setting your sales channels', 25); const ch = await shop.channels(c.settings.channels), id = p.shopify_product_id;

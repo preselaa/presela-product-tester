@@ -104,6 +104,7 @@ The screen sends `POST /functions/v1/api` with `{ "action": "...", ... }`.
 | `write_page` | Write the whole page |
 | `change_page` | Change the page from a typed request, like "make the hook meaner" |
 | `check_page` | Compare every claim to the supplier's facts |
+| `split_reviews` | Cut pasted reviews into single ones. Saves nothing |
 | `find_upsells` | Pick up to 3 add-ons from the store |
 | `build_draft` | Make or update the Shopify draft. Needs `confirm: true` |
 | `approve` | Publish. Needs `confirm: true` |
@@ -141,9 +142,17 @@ This is `makeDraft` in `index.ts` and `buildTemplate` in `page.js`.
 - The "delivery by" date is always 5 days from today (`settings.delivery_min`).
 
 **What stays exactly the same**
-- Everything else: flash sale tag, "sold out 12 times", low stock, bought in the last hour number, Trustpilot picture, reviews, guarantee, shipping questions, video spot, sticky add to cart.
+- Everything else: flash sale tag, "sold out 12 times", low stock, bought in the last hour number, Trustpilot picture, guarantee, shipping questions, video spot, sticky add to cart.
 - A test compares the copy to the template line by line and fails if anything else changed.
 - When a draft is updated, an hourly number typed in the Shopify editor is kept. Other edits made in Shopify are replaced.
+
+**Reviews.** Two choices per page (`page_options.reviews`):
+- `slots` (default): 3 short reviews at the top and 5 longer ones at the bottom. `pickReviews()` sorts real reviews by length: short 5-star ones go on top, long and medium ones are mixed below. The owner can pin a review to the top or bottom.
+- `template`: keep the reviews that are on the template.
+
+Reviews are real ones the owner pastes in or types. `split_reviews` cuts a big paste into single reviews word for word and throws out anything that isn't in the paste. AI never writes a review. Empty spots show "SAMPLE REVIEW" on the draft with no verified badge.
+
+A page can't go live with samples. `approve` reads the real page file from Shopify and stops if one is left. A live page can't be updated with samples either. Reviews typed over a sample in the Shopify editor count, and are kept on the next update.
 
 **Parts on or off.** Each page can turn off: hook, benefits, compare, flash, trust, quick, lowstock, soldout, hourly, video, sticky. They are all on by default.
 
@@ -158,7 +167,7 @@ This is `makeDraft` in `index.ts` and `buildTemplate` in `page.js`.
 ## 9. Publishing
 
 `approve` does this in order:
-1. Runs the page checks again. Red problems stop it.
+1. Runs the page checks again. Red problems stop it, and so do sample reviews.
 2. While it's still a draft, turns every other channel off and turns on Online Store, Facebook & Instagram and TikTok.
 3. Reads the channels back. If the Shop channel is still on, it stops.
 4. Sets the product to ACTIVE last.
@@ -189,7 +198,7 @@ AliExpress, Temu and Kalodata block servers. Grab is a bookmark that reads the p
 4. Never publish, spend money or send anything without the owner clicking yes.
 5. Never put a product on the Shop channel.
 6. Competitor photos stay locked until a yes from that site's owner is saved.
-7. Don't make up facts, reviews or numbers.
+7. Don't make up facts, reviews or numbers. Fake reviews are banned by the FTC, including AI-written ones.
 8. This repo is public. No keys in any file, and never ask for a key in chat.
 9. Keep words simple. The owner and many shoppers don't read tech talk.
 10. Run the tests before every push. GitHub Pages updates about a minute after a push.
