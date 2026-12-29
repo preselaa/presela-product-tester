@@ -6,7 +6,7 @@ export const grabSource = (app) => `javascript:(${String(function (APP) {
   var pics = [], vids = [], hidden = [], junk = [];
   var other = function (el) { var a = el.closest('a[href]'); if (!a) return false; var u; try { u = new URL(a.href); } catch (e) { return false; } return /\/(item|products?|goods|dp|p)\//.test(u.pathname) && u.pathname !== location.pathname; };
   var walk = function (root) {
-    root.querySelectorAll('img').forEach(function (i) { var s = i.currentSrc || i.src || ''; if (!s || s.indexOf('data:') === 0 || i.closest(bad) || i.closest(side) || other(i)) return; if (i.naturalWidth >= 250 || (/alicdn|aliexpress-media|kwcdn/.test(s) && i.naturalWidth >= 100)) pics.push(s); });
+    root.querySelectorAll('img').forEach(function (i) { var s = i.currentSrc || i.src || ''; if (!s || s.indexOf('data:') === 0 || i.closest(bad) || i.closest(side) || other(i)) return; var r = i.naturalWidth / (i.naturalHeight || 1); if (r > 2.2 || r < 0.4) return; if (i.naturalWidth >= 250 || (/alicdn|aliexpress-media|kwcdn/.test(s) && i.naturalWidth >= 100)) pics.push(s); });
     root.querySelectorAll('video,video source').forEach(function (v) { var s = v.currentSrc || v.src || ''; if (/^https/.test(s) && !v.closest(bad) && !other(v)) vids.push(s); });
     root.querySelectorAll('*').forEach(function (e) { if (e.shadowRoot) { Array.prototype.forEach.call(e.shadowRoot.children, function (c) { if (c.tagName !== 'STYLE' && c.innerText) hidden.push(c.innerText); }); walk(e.shadowRoot); } });
   };

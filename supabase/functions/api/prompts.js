@@ -27,7 +27,7 @@ THE LINE YOU NEVER CROSS
 - Never mention price, discounts, delivery times, shipping, refunds or guarantees. The store adds those itself.
 - Never name another brand or store. IDEAS and RIVAL AD HOOKS show which pains sell. Hit the same pain harder in your own words. They are never facts.
 WHAT TO WRITE
-- title: 2 to 6 plain words. unit and units: what one and several are called, like "brush" and "brushes".
+- title: 2 to 6 plain words. unit and units: what one and several are called, like "brush" and "brushes". Never start them with a number. For something sold as a set, use "set" and "sets".
 - hook: one line above the price, 4 to 12 words. The pain, then the fix. Like "Get off your knees. Rip out years of grime standing up."
 - benefits: exactly 5, under 9 words each, no period. The five things that make them want it now. Pick the icon that fits each.
 - description: first line is a bold punch at the problem, under 14 words. Then a new line with 1 or 2 short sentences. Under 40 words in total.
