@@ -80,7 +80,7 @@ export const GROUPS = [
     ['b_chrome', `A new page color also changes the logo, footer and cart drawer on that page`, 'Off: the logo, footer and cart drawer keep your normal color.'],
     ['b_own', `Read your 5 newest product pages before writing, to copy how you write`]]],
   ['What stops a page', 'check', [
-    ['c_samples', `A page can't go live until all 8 review spots have real reviews`, 'Off: it can go live, and empty spots are hidden. Samples never go live either way.'],
+    ['c_samples', `A page can't go live until all 8 review spots have real reviews`, 'Off: it can go live, and empty spots are hidden. Samples have to be replaced or removed either way.'],
     ['c_links', `No links in the words`],
     ['c_days', `Delivery days in the words must match your settings`],
     ['c_95', `Prices must end in .95`],
@@ -102,7 +102,7 @@ export const FIXED = [
   ['Every hard claim must come from the supplier listing or your own claims.', 'Add anything true about a product under "Your own claims" and it can use it.'],
   ['Never make up reviews, ratings, customer counts or sales counts.', 'Fake reviews and fake numbers are against the law. Real ones can be pasted in any time.'],
   ['Never make up percentages, test results or certifications.', 'If you have the real number or test, add it to your own claims.'],
-  ['Sample reviews stay in your private preview.', 'They never go to Shopify, never count in a rating, and can not be saved as real ones.'],
+  ['Sample reviews only show on the private Shopify preview.', 'Shoppers can never see them, they never count in a rating, and a page can not go live while it has any.'],
   ["Photos from another store need that owner's yes.", 'Save the yes and the photos unlock.'],
   ['Nothing goes live until you press Approve and publish.', 'You asked for this. There is no code that publishes by itself.'],
   ['Only your login works, and secret keys are never shown.', 'This keeps strangers out of your store.'],

@@ -1,6 +1,7 @@
 // Page rules, page checks, and the builder that turns universal-pro into a product's own template.
 import { ends95, n } from './calc.js';
 import { isOn } from './rules.js';
+import { sampleSection } from './samples.js';
 // Looks you can start from. The original templates are only ever read, never changed.
 export const LOOKS = { 'universal-pro': { name: 'Universal Pro', base: 'universal-pro', tags: [] }, valentine: { name: "Valentine's", base: 'valentine-hug', tags: ['valentines'] },
   // Works on any Shopify theme: copies the store's normal product page and adds plain sections to it.
@@ -185,23 +186,24 @@ export function buildTemplate(base, opts) { return opts.look === 'store' ? build
 
 const block = (html) => ({ type: 'custom-liquid', settings: { custom_liquid: html } });
 /** Any theme. Uses the "Custom liquid" section, which Shopify's own themes all have. */
-function buildAny(base, { page, settings, reviews, images, options, videos = [] }) {
+function buildAny(base, { page, settings, reviews, images, options, videos = [], samples = [] }) {
   const t = structuredClone(base), S = t.sections; if (!S?.main || !t.order?.includes('main')) throw new Error("This theme's product page can't be copied. Ask Claude for help.");
   const range = days(settings), css = '<style>.pt{max-width:1000px;margin:0 auto;padding:22px 18px;font-size:18px;line-height:1.55}.pt h2{margin:0 0 10px;font-size:28px;line-height:1.2}.pt p{margin:0 0 10px}.pt-two{display:grid;gap:22px;align-items:center}.pt img{display:block;width:100%;height:auto;border-radius:12px}.pt details{border-top:1px solid rgba(128,128,128,.35);padding:14px 0}.pt summary{font-weight:700;cursor:pointer}.pt details p{margin:10px 0 0}.pt blockquote{margin:0 0 14px;padding:16px;border:1px solid rgba(128,128,128,.35);border-radius:12px}@media(min-width:750px){.pt-two{grid-template-columns:1fr 1fr}}</style>', add = [];
-  const put = (id, name, html) => { S[id] = { ...block(css + html), name }; add.push(id); };
+  const put = (id, name, html) => { S[id] = { ...block(id === 'pt_samples' ? html : css + html), name }; add.push(id); };
   const o = options || { color: 'blue', off: [] }, top = hookHtml(page, o.off, hexFor(o.color)); if (top) put('pt_hook', 'Hook and benefits', `<div class="pt">${top}</div>`);
   (page.sections || []).forEach((s, i) => put(`pt_story_${i + 1}`, `Picture + words ${i + 1}`, `<div class="pt pt-two"><div>${images[s.asset_id] ? `<img src="{{ '${images[s.asset_id].replace(/[^\w. -]/g, '')}' | file_img_url: '1000x' }}" alt="" loading="lazy">` : ''}</div><div><h2>${esc(clean(s.heading))}</h2>${paras(s.body)}</div></div>`));
   (page.videos || []).forEach((v, i) => { const html = videoHtml(v, videos, images); if (html) put(`pt_video_${i + 1}`, `Videos ${i + 1}`, html); });
   const cmp = page.compare; if (cmp?.rows?.length && !o.off.includes('compare')) put('pt_compare', 'Us vs them', `<div class="pt"><h2>${esc(clean(cmp.heading))}</h2><table style="width:100%;border-collapse:collapse"><tr><th></th><th>Ours</th><th>${esc(clean(cmp.theirs))}</th></tr>${cmp.rows.slice(0, 8).map((r) => `<tr><th style="text-align:left;padding:10px 6px">${esc(clean(r.what))}</th><td style="padding:10px 6px">✓ ${esc(clean(r.ours))}</td><td style="padding:10px 6px">✗ ${esc(clean(r.theirs))}</td></tr>`).join('')}</table></div>`);
   const slots = options?.reviews === 'slots', picked = pickReviews(reviews), mine = slots ? [...picked.top, ...picked.bottom] : (reviews || []).filter((r) => r.is_real).slice(0, 12);
   if (mine.length || slots) put('pt_reviews', slots ? `Reviews, ${mine.length} of 8` : 'Reviews', `<div class="pt" data-pt-rv="${mine.length}"${mine.length ? '' : ' hidden'}><h2>What buyers say</h2>${mine.map((r) => `<blockquote><div aria-label="${r.rating} out of 5 stars">${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</div>${paras(r.body)}<b>${esc(clean(r.name))}</b></blockquote>`).join('')}</div>`);
+  const smp = slots && sampleSection(samples, { plain: mine.length }); if (smp) put('pt_samples', `Sample reviews (${smp.count}, private preview only)`, smp.html);
   put('pt_promise', 'Guarantee', '<div class="pt"><h2>30-day money-back guarantee</h2><p>Not happy with it? Contact us within 30 days of delivery and we will help you with your return and refund.</p></div>');
   const faqs = [...(page.faqs || []), { q: 'When will I get it?', a: `We ship within ${settings.ship_hours} hours. Delivery takes ${range} days. We email you a tracking link.` }, { q: "What if I don't like it?", a: 'You have 30 days to send it back. Contact us and we will help.' }].slice(0, 8);
   put('pt_faq', 'Questions', `<div class="pt"><h2>Questions? We have answers</h2>${faqs.map((f) => `<details><summary>${esc(clean(f.q))}</summary>${paras(f.a)}</details>`).join('')}</div>`);
   t.order.splice(t.order.indexOf('main') + 1, 0, ...add); return t;
 }
 
-function buildPresela(base, { page, settings, reviews, images, keepCount, options, typed, videos = [] }) {
+function buildPresela(base, { page, settings, reviews, images, keepCount, options, typed, videos = [], samples = [] }) {
   const need = (o, k, what) => { if (!o?.[k]) throw new Error(`Your template changed: "${what || k}" is missing. Ask Claude to update the tool.`); return o[k]; };
   // A true copy: every setting, notice and number stays exactly as it is on the template. Only the "delivery by" date is set, from Settings (5 days).
   const t = structuredClone(base);
@@ -255,6 +257,7 @@ function buildPresela(base, { page, settings, reviews, images, keepCount, option
     for (const [k, b] of Object.entries(group.blocks)) if ((off.includes('flash') && /presela-plush-flash/.test(text(b))) || (off.includes('trust') && /trustpilot/i.test(text(b)))) drop(group, k);
     const html = hookHtml(page, off, hex); if (html) { group.blocks.pt_hook = { ...block(html), name: 'Hook and benefits' }; group.block_order.splice(group.block_order.findIndex((k) => group.blocks[k].type === 'price'), 0, 'pt_hook'); }
   }
+  if (options?.reviews === 'slots') { const q = Object.values(info.blocks).find((b) => b.type === 'presela-quick-reviews'), smp = sampleSection(samples, { top: q ? [1, 2, 3].filter((i) => q.settings['text_' + i]).length : 3, bottom: box ? box.block_order.length : 5 }); if (smp) { S.pt_samples = { ...block(smp.html), name: `Sample reviews (${smp.count}, private preview only)` }; t.order.push('pt_samples'); } }
   if (color === 'blue') return t;
   const p = paint(t, hex, isOn(settings, 'b_chrome')), P = p.t.sections.main.blocks, host = Object.values(P).flatMap((b) => Object.values(b.blocks || {})).flatMap((b) => [b, ...Object.values(b.blocks || {})]).find((b) => b.type === 'custom-liquid');
   if (host) host.settings.custom_liquid = p.css + host.settings.custom_liquid; else { p.t.sections.pt_color = { ...block(p.css), name: 'Page color' }; p.t.order.push('pt_color'); }

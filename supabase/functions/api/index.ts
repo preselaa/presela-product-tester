@@ -4,7 +4,7 @@ import { ask, keyCheck, HAIKU, SONNET, PROMPTS, obj, list, str, bool, int, maybe
 import { parseAdLibrary, kindOf, packOld, suggestPrices, parseKalodata, fromKalodataApi } from './calc.js';
 import { ICONS, LOOKS, MARK, optionsFor, emptySpots, hasOldSamples, typedReviews, fileFor, lookFor, holidayKeys, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
 import { isOn, passMark, POINTS, totalScore } from './rules.js';
-import { isSample } from './samples.js';
+import { isSample, samplesOf, samplesOn } from './samples.js';
 import { domainOf, get, readPage, safeUrl, tidyList, tidyVideos } from './read.js';
 import * as gh from './github.js';
 import { kalodata, nextStep } from './calls.js';
@@ -244,7 +244,7 @@ async function makeDraft(product_id: string, step: Step) {
   const base = JSON.parse(stripHeader(tf[baseFile])); let keepCount: string | undefined, typed: any;
   if (old) try { typed = typedReviews(JSON.parse(stripHeader(old.text))); } catch { /* start fresh */ }
   if (old) try { const o = JSON.parse(stripHeader(old.text)).sections.main.blocks['product-details'].blocks; keepCount = (Object.values(o) as any[]).find((x) => x.type === 'presela-hourly-purchases')?.settings.count; } catch { /* start at 0 */ }
-  const text = JSON.stringify(buildTemplate(base, { look: p.template_base, page, settings: c.settings, reviews: c.reviews, images, keepCount, options: optionsFor(c.settings, p), typed, videos: picked.filter((a) => a.kind === 'video').map((a) => a.id) }), null, 2);
+  const text = JSON.stringify(buildTemplate(base, { look: p.template_base, page, settings: c.settings, reviews: c.reviews, images, keepCount, options: optionsFor(c.settings, p), typed, videos: picked.filter((a) => a.kind === 'video').map((a) => a.id), samples: live ? [] : samplesOf(p) }), null, 2);
   must(await db.from('products').update({ template_suffix: suffix }).eq('id', p.id).select('id'));
   const commit = old && stripHeader(old.text).trim() === text.trim() ? p.theme_commit : await gh.saveTemplate(suffix, text, page.title, old?.sha);
   await step('Waiting for your theme to update', 78);
@@ -402,6 +402,7 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
       // Reads the real page file, so reviews changed here or in the Shopify editor both count.
       const file = `templates/product.${p.template_suffix}.json`, saved = (await shop.themeFiles([file]))[file]; if (!saved) throw new Error('Could not read this page in Shopify. Nothing went live. Try again.');
       if (hasOldSamples(saved)) throw new Error('Not live yet. This draft was made before the new review spots. Press "Update the draft" first.');
+      const fill = samplesOn(saved); if (fill) throw new Error(`Not live yet. This draft still has ${fill} sample review${fill > 1 ? 's' : ''}. Add real ones, or press "Remove the samples" on the Page tab. Then update the draft.`);
       const left = emptySpots(saved); if (left && isOn(c.settings, 'c_samples')) throw new Error(`Not live yet. ${left} review spot${left > 1 ? 's have' : ' has'} no real review. Add them on the Page tab, then update the draft. Or turn that rule off on the Rules page, and empty spots stay hidden.`);
       if (isOn(c.settings, 'b_score') && p.page.score?.key !== (await scoreKey(p.page))) { await step('Scoring the page', 5); p.page = { ...p.page, score: { ...(await scorePage(p, c.assets, c.settings)), done: true } }; must(await db.from('products').update({ page: p.page }).eq('id', p.id).select('id')); }
       if (!p.page.checked_key) { await step('Checking your claims', 10); must(await db.from('products').update({ page: await verify(p, p.page) }).eq('id', p.id).select('id')); }
