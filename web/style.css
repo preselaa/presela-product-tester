@@ -62,3 +62,12 @@ form[aria-busy] button:not([type=button]),button[aria-busy]{opacity:.65;cursor:p
 
 /* rules */
 .rules{margin:0;padding:0;list-style:none}.rules li{padding:14px 0;border-top:1px solid var(--line)}.rules li:first-child{border:0;padding-top:4px}.rules li>*{max-width:78ch}.rules small{display:block;margin-top:4px;color:var(--mut);font-size:15px;font-weight:400}.rules .row{margin-top:4px;gap:18px}.rules .tick~.row{padding-left:38px}.rules .off .tick span{color:var(--mut);text-decoration:line-through}.rules .off small,.rules .off .mine{display:inline-block;text-decoration:none}.rules .mine{background:var(--info);border-radius:5px;padding:2px 8px;font-size:14px;white-space:nowrap}
+
+.find{position:sticky;top:0;z-index:3;display:flex;gap:14px;align-items:center;background:var(--mist);padding:10px 0;margin:-10px 0}.find input{flex:1;max-width:560px;min-height:52px;font-size:18px}.find span{font-weight:700;color:var(--mut)}[hidden]{display:none!important}
+/* score */
+.pts{margin:0;display:grid;gap:8px}.pts div{display:grid;grid-template-columns:110px 1fr 48px;gap:10px;align-items:center;font-size:16px}.pts dd{margin:0;height:10px;background:var(--info);border-radius:4px;overflow:hidden}.pts i{display:block;height:100%;background:var(--blue)}.pts span{text-align:right;font-variant-numeric:tabular-nums;color:var(--mut)}
+.vidrow{display:grid;grid-template-columns:90px minmax(0,1fr);gap:14px;align-items:center}
+/* real page preview */
+.pvbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--navy);color:#fff;border-radius:12px;padding:14px}.pvbar p{color:#cfd9f5;font-size:15px}.pvbar .grow{flex:1 1 260px}.seg{display:flex}.seg button{border-radius:0}.seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0;border-left:0}.seg button[aria-pressed=true]{background:var(--mark);color:var(--ink);border-color:var(--mark)}
+.stage{display:grid;justify-items:center}.stage iframe{width:min(100%,390px);height:max(640px,calc(100dvh - 190px));border:0;background:#fff;border-radius:12px;box-shadow:0 10px 40px rgba(10,24,54,.18)}.stage iframe.wide{width:100%}
+fieldset{border:1px solid var(--line);border-radius:10px;padding:12px;margin:0;min-width:0}

@@ -38,10 +38,8 @@ export const COLORS = { blue: ['Same as template', '#19376a'], black: ['Black', 
 /** Your choices for every page, with this page's own choices on top. */
 export const optionsFor = (settings, product) => { const o = { color: 'blue', off: [], ...(settings?.page_options || {}), ...(product?.page_options || {}) }; return { color: COLORS[o.color] || /^#[0-9a-f]{6}$/i.test(o.color) ? o.color : 'blue', off: (Array.isArray(o.off) ? o.off : []).filter((k) => PARTS[k]), reviews: o.reviews === 'template' ? 'template' : 'slots' }; };
 
-/** 3 short reviews at the top and 5 longer ones at the bottom. Only real ones are used. Empty spots get a sample that can never go live. */
-export const SAMPLE = 'SAMPLE REVIEW';
-const SAMPLE_TOP = ['A short one goes here. One sentence is perfect.', 'Another short one goes here.', 'One more short one. Pick somebody who sounds different from the first two.'];
-const SAMPLE_BOTTOM = ['A long one goes here. Four or five sentences works best in this spot. Look for a buyer who tells the whole story: what was bugging them, what they tried before, and what changed after it came. Keep their own words, even the messy ones.', 'A medium one goes here. Two sentences is about right.', 'A medium long one goes here. Three sentences works well. This is a good spot for someone who bought it as a gift.', 'A shorter one goes here.', 'A long one goes here. Three or four sentences. Look for somebody who was not sure about it at first and then changed their mind, because that answers what other buyers are thinking.'];
+/** 3 short reviews at the top and 5 longer ones at the bottom. Only real ones are ever written to Shopify. Empty spots are left out there, and the app's private preview fills them with samples. */
+export const SAMPLE = 'SAMPLE REVIEW'; // what old drafts still have in empty spots
 const len = (r) => String(r.body || '').length;
 export function pickReviews(reviews) {
   const real = (reviews || []).filter((r) => r.is_real), top = real.filter((r) => r.place === 'top' && r.rating === 5).slice(0, 3), auto = real.filter((r) => !r.place).sort((a, b) => len(a) - len(b));
@@ -49,21 +47,32 @@ export function pickReviews(reviews) {
   const fixed = real.filter((r) => r.place === 'bottom').slice(0, 5), more = auto.reverse().slice(0, 5 - fixed.length), mixed = [0, 3, 1, 4, 2].map((i) => more[i]).filter(Boolean); // long, short, long, short
   return { top, bottom: [...fixed, ...mixed].slice(0, 5) };
 }
-export const samplesLeft = (templateText) => Math.max(...[SAMPLE, 'Sample name', '"Order date"'].map((x) => String(templateText || '').split(x).length - 1)); // also catches a real review left with the sample name or date
+const FROM_APP = /\((\d) from the app\)/, blocksOf = (t) => Object.values(t?.sections || {}).flatMap((x) => Object.values(x.blocks || {})), oldSample = (x) => !x || /SAMPLE REVIEW/.test(x);
+/** How many of the 8 spots have no real review on the saved page. Counts what is really in Shopify, so reviews typed there count too. */
+export function emptySpots(text) {
+  let t; try { t = typeof text === 'string' ? JSON.parse(stripHeader(text)) : text; } catch { return 0; } const plain = t.sections?.pt_reviews?.name?.match(/Reviews, (\d) of 8/); if (plain) return 8 - plain[1];
+  const quick = blocksOf(t).flatMap((b) => Object.values(b.blocks || {})).concat(blocksOf(t)).find((b) => b.type === 'presela-quick-reviews' && FROM_APP.test(b.name || '')), box = blocksOf(t).find((b) => b.type === 'presela-customer-reviews' && (FROM_APP.test(b.name || '') || (b.block_order || []).some((k) => /^pt_(rv|real)_/.test(k))));
+  const bad = (x, name, date) => oldSample(x) || name === 'Sample name' || date === 'Order date';
+  return (quick ? [1, 2, 3].filter((i) => bad(quick.settings['text_' + i], quick.settings['name_' + i], quick.settings['date_' + i])).length : 0) + (box ? Math.max(0, 5 - (box.block_order || []).filter((k) => { const x = box.blocks[k].settings; return !bad(x.text, x.name, x.date); }).length) : 0);
+}
+/** Old drafts had the words SAMPLE REVIEW in empty spots. Those must be rebuilt before going live. */
+export const hasOldSamples = (text) => /SAMPLE REVIEW|"Sample name"|"Order date"/.test(String(text || ''));
 /** Reviews you typed over a sample in the Shopify editor. They are kept when the draft is updated. */
 export function typedReviews(old) {
   const all = Object.values(old?.sections || {}), quick = all.flatMap((s) => Object.values(s.blocks || {})).flatMap((b) => Object.values(b.blocks || {})).find((b) => b.type === 'presela-quick-reviews'), box = all.flatMap((s) => Object.values(s.blocks || {})).find((b) => b.type === 'presela-customer-reviews');
   const mine = Number((quick?.name || '').match(/\((\d) from the app\)/)?.[1] ?? 3), top = [1, 2, 3].slice(mine).map((i) => ({ name: quick.settings['name_' + i], date: quick.settings['date_' + i], text: quick.settings['text_' + i], verified: quick.settings['verified_' + i] })).filter((r) => r.text && !r.text.includes(SAMPLE));
-  return { top, bottom: (box?.block_order || []).filter((k) => /^pt_rv_/.test(k)).map((k) => box.blocks[k].settings).filter((s) => s.text && !s.text.includes(SAMPLE)) };
+  return { top, bottom: (box?.block_order || []).filter((k) => /^pt_rv_/.test(k) || (FROM_APP.test(box.name || '') && !/^pt_real_/.test(k))).map((k) => box.blocks[k].settings).filter((s) => s.text && !s.text.includes(SAMPLE)) };
 }
 function placeReviews(info, box, reviews, typed) {
   const { top, bottom } = pickReviews(reviews), quick = Object.values(info.blocks).find((b) => b.type === 'presela-quick-reviews');
   if (quick) { quick.name = `Short reviews (${top.length} from the app)`; quick.settings.use_product_reviews = false; const rows = [...top.map((r) => ({ name: clean(r.name), date: clean(r.review_date), text: clean(r.body), verified: !!r.verified })), ...(typed?.top || [])];
-    for (const i of [0, 1, 2]) { const r = rows[i] || { name: 'Sample name', date: 'Order date', text: `${SAMPLE}. ${SAMPLE_TOP[i]}`, verified: false }; Object.assign(quick.settings, { [`name_${i + 1}`]: r.name, [`date_${i + 1}`]: r.date, [`text_${i + 1}`]: r.text, [`verified_${i + 1}`]: r.verified }); } }
+    for (const i of [0, 1, 2]) { const r = rows[i] || { name: '', date: '', text: '', verified: false }; Object.assign(quick.settings, { [`name_${i + 1}`]: r.name, [`date_${i + 1}`]: r.date, [`text_${i + 1}`]: r.text, [`verified_${i + 1}`]: r.verified }); } }
   if (box) { box.blocks = {}; box.block_order = []; const put = (k, settings) => { box.blocks[k] = { type: '_presela-review', settings }; box.block_order.push(k); };
     bottom.forEach((r, i) => put(`pt_real_${i + 1}`, { rating: r.rating, show_title: false, title: '', text: paras(r.body), name: clean(r.name), verified: !!r.verified, verified_label: 'Verified customer', date: clean(r.review_date) }));
     (typed?.bottom || []).slice(0, 5 - box.block_order.length).forEach((s, i) => put(`pt_rv_${i + 1}`, s));
-    for (let i = box.block_order.length; i < 5; i++) put(`pt_rv_${i + 1}_s`, { rating: 5, show_title: false, title: '', text: `<p>${SAMPLE}. ${SAMPLE_BOTTOM[i]}</p>`, name: 'Sample name', verified: false, verified_label: 'Verified customer', date: 'Order date' }); }
+    box.name = `Customer reviews (${bottom.length} from the app)`; }
+  // With no short review yet the theme leaves the box out. This marks the spot for the app's preview and takes up no room.
+  if (quick && !quick.settings.text_1) { const at = info.block_order.findIndex((k) => info.blocks[k] === quick); info.blocks.pt_spot = { ...block('<style>div:has(>template[data-pt-qr]){display:none!important}</style><template data-pt-qr></template>'), name: 'Empty review spot (hidden)' }; info.block_order.splice(at, 0, 'pt_spot'); }
 }
 /** The real color for a choice. Light picks are darkened until white words on them are easy to read. */
 export const hexFor = (color) => { if (COLORS[color]) return COLORS[color][1]; let h = String(color).toLowerCase(); const lum = (x) => [1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
@@ -73,6 +82,7 @@ const row = (r) => [r.what, r.ours, r.theirs].map((x) => String(x ?? '').replace
 export function pageTexts(page) {
   const out = [['Title', page.title], ['Hook', page.hook], ...(page.benefits || []).map((b, i) => [`Benefit ${i + 1}`, b.text]), ['Description', page.description], ...(page.bullets || []).map((b, i) => [`Bullet ${i + 1}`, `${b.bold}: ${b.text}`]), ['Buy 2 line', page.pitch_2], ['Buy 3 line', page.pitch_3], ['Table title', page.compare?.heading], ...(page.compare?.rows || []).map((r, i) => [`Table row ${i + 1}`, `${r.what}: ours ${r.ours}. Others ${r.theirs}`]), ['Search title', page.seo_title], ['Search text', page.seo_description]];
   (page.sections || []).forEach((s, i) => { out.push([`Picture section ${i + 1} title`, s.heading]); out.push([`Picture section ${i + 1}`, s.body]); });
+  (page.videos || []).forEach((v, i) => { out.push([`Video section ${i + 1} title`, v.heading]); out.push([`Video section ${i + 1}`, v.body]); });
   (page.faqs || []).forEach((f, i) => { out.push([`Question ${i + 1}`, f.q]); out.push([`Answer ${i + 1}`, f.a]); });
   return out.filter(([, t]) => t && String(t).trim());
 }
@@ -89,14 +99,16 @@ export function checkPage(page, { product, assets, settings, permissions }) {
   if (!page.title?.trim()) stop('Title', 'Add a title.');
   if (!page.description?.trim()) stop('Description', 'Add a description.');
   if (on('c_long') && String(page.hook || '').length > 90) warn('Hook', 'Shorter hits harder. Aim for one line.');
-  if ((page.compare?.rows || []).length > 6) stop('Table', 'Only 6 rows fit.');
+  if ((page.compare?.rows || []).length > 8) stop('Table', 'Only 8 rows fit.');
   const secs = page.sections || [], faqs = page.faqs || [];
   if (secs.length < 1) stop('Picture sections', 'Add at least one.');
-  if (faqs.length > 4) stop('Questions', 'Too many. Your template adds shipping, tracking and refund questions, so keep yours to 4.');
+  if (secs.length > 6) stop('Picture sections', 'Only 6 fit.');
+  if (faqs.length > 6) stop('Questions', 'Too many. Your template adds shipping, tracking and refund questions, so keep yours to 6.');
   if (on('c_fewfaq') && faqs.length < 3) warn('Questions', 'Add a few more so there are 6 to 7 in total.');
   const chosen = (assets || []).filter((a) => a.selected), pics = chosen.filter((a) => a.kind === 'image');
   if (!pics.length) stop('Photos', 'Pick at least one photo.');
-  if (chosen.filter((a) => a.kind === 'video').length > 1) stop('Videos', 'Only one video per page.');
+  const vids = chosen.filter((a) => a.kind === 'video'); if (vids.length > 6) stop('Videos', 'Only 6 videos per page.');
+  (page.videos || []).forEach((v, i) => { const own = (v.ids || []).filter((id) => chosen.some((a) => a.id === id)); if (!own.length) stop(`Video section ${i + 1}`, 'Pick a video for it, or remove it.'); if (own.length > 3) stop(`Video section ${i + 1}`, 'Only 3 fit side by side.'); });
   secs.forEach((s, i) => {
     if (!s.asset_id || !pics.some((a) => a.id === s.asset_id)) stop(`Picture section ${i + 1}`, 'Choose one of your picked photos.');
     if (on('c_long') && String(s.body || '').split(/\s+/).length > 45) warn(`Picture section ${i + 1}`, 'A bit long. Older buyers skip long text.');
@@ -135,6 +147,12 @@ export const descHtml = (page) => { const [first = '', ...rest] = clean(page.des
 const mix = (hex, t) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - t) + 255 * t).toString(16).padStart(2, '0')).join('');
 const dark = (hex) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * 0.7).toString(16).padStart(2, '0')).join('');
 const FA = '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">';
+/** One to three videos (or photos) with a heading. Side by side on a computer, swipe on a phone. A video only loads and plays when it is on the screen. order = the picked videos, in page order. */
+function videoHtml(v, order, images) {
+  const items = (v.ids || []).slice(0, 3).map((id) => { const k = order.indexOf(id) + 1; if (images[id]) return `<div class="pt-vid"><img src="{{ '${images[id].replace(/[^\w. -]/g, '')}' | file_img_url: '900x' }}" alt="" loading="lazy"></div>`;
+    return k < 1 ? '' : `{%- assign pt_n = 0 -%}{%- for m in product.media -%}{%- if m.media_type == 'video' -%}{%- assign pt_n = pt_n | plus: 1 -%}{%- if pt_n == ${k} -%}{%- assign pt_src = '' -%}{%- assign pt_mp4 = m.sources | where: 'format', 'mp4' | sort: 'width' -%}{%- for s in pt_mp4 -%}{%- if pt_src == '' or s.width <= 800 -%}{%- assign pt_src = s.url -%}{%- endif -%}{%- endfor -%}<div class="pt-vid"><video muted loop playsinline preload="none" poster="{{ m.preview_image | image_url: width: 700 }}" data-src="{{ pt_src }}" style="aspect-ratio:{{ m.aspect_ratio | default: 0.5625 }}"></video></div>{%- endif -%}{%- endif -%}{%- endfor -%}`; }).filter(Boolean); if (!items.length) return '';
+  return `<style>.pt-vids{max-width:1100px;margin:0 auto;padding:18px 16px}.pt-vids h2{margin:0 0 8px;font-size:clamp(26px,6vw,36px);line-height:1.12;letter-spacing:-.02em;text-align:center;text-wrap:balance}.pt-vids>p{margin:0 auto 18px;max-width:60ch;text-align:center;font-size:18px;line-height:1.5}.pt-row{display:flex;gap:12px;justify-content:center}.pt-vid{flex:1 1 0;min-width:0;max-width:440px}.pt-vid video,.pt-vid img{display:block;width:100%;height:auto;max-height:640px;object-fit:cover;border-radius:14px;background:#000}@media(max-width:749px){.pt-row.many{justify-content:flex-start;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;margin-inline:-16px;padding-inline:16px}.pt-row.many::-webkit-scrollbar{display:none}.pt-row.many .pt-vid{flex:0 0 78%;scroll-snap-align:center}}</style><div class="pt-vids"><h2>${esc(clean(v.heading))}</h2>${paras(v.body)}<div class="pt-row${items.length > 1 ? ' many' : ''}">${items.join('')}</div></div><script>(function(){var v=document.querySelectorAll('.pt-vid video[data-src]:not([data-on])');if(!v.length)return;var still=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;function load(e){if(!e.src)e.src=e.getAttribute('data-src')}[].forEach.call(v,function(e){e.setAttribute('data-on','');if(still||!window.IntersectionObserver){e.controls=true;load(e);return}new IntersectionObserver(function(x){if(x[x.length-1].isIntersecting){load(e);var p=e.play();if(p&&p.catch)p.catch(function(){e.controls=true})}else if(e.src)e.pause()},{rootMargin:'150px 0px',threshold:.15}).observe(e)})})()</script>`;
+}
 function hookHtml(page, off, hex) {
   const hook = off.includes('hook') ? '' : clean(page.hook), items = off.includes('benefits') ? [] : (page.benefits || []).filter((b) => clean(b.text)).slice(0, 6); if (!hook && !items.length) return '';
   return `${FA}<style>.pt-hook{display:grid;gap:10px;width:100%;margin:2px 0}.pt-hook p{margin:0;font-size:21px;font-weight:900;line-height:1.2;letter-spacing:-.02em;color:#111;text-wrap:balance}.pt-hook ul{display:grid;gap:8px;margin:0;padding:0;list-style:none}.pt-hook li{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:600;line-height:1.3;color:#222}.pt-hook i{flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:${mix(hex, 0.9)};color:${hex};font-size:14px}</style><div class="pt-hook">${hook ? `<p>${esc(hook)}</p>` : ''}${items.length ? `<ul>${items.map((b) => `<li><i class="fa-solid fa-${ICONS.includes(b.icon) ? b.icon : 'check'}" aria-hidden="true"></i>${esc(clean(b.text))}</li>`).join('')}</ul>` : ''}</div>`;
@@ -167,22 +185,23 @@ export function buildTemplate(base, opts) { return opts.look === 'store' ? build
 
 const block = (html) => ({ type: 'custom-liquid', settings: { custom_liquid: html } });
 /** Any theme. Uses the "Custom liquid" section, which Shopify's own themes all have. */
-function buildAny(base, { page, settings, reviews, images, options }) {
+function buildAny(base, { page, settings, reviews, images, options, videos = [] }) {
   const t = structuredClone(base), S = t.sections; if (!S?.main || !t.order?.includes('main')) throw new Error("This theme's product page can't be copied. Ask Claude for help.");
   const range = days(settings), css = '<style>.pt{max-width:1000px;margin:0 auto;padding:22px 18px;font-size:18px;line-height:1.55}.pt h2{margin:0 0 10px;font-size:28px;line-height:1.2}.pt p{margin:0 0 10px}.pt-two{display:grid;gap:22px;align-items:center}.pt img{display:block;width:100%;height:auto;border-radius:12px}.pt details{border-top:1px solid rgba(128,128,128,.35);padding:14px 0}.pt summary{font-weight:700;cursor:pointer}.pt details p{margin:10px 0 0}.pt blockquote{margin:0 0 14px;padding:16px;border:1px solid rgba(128,128,128,.35);border-radius:12px}@media(min-width:750px){.pt-two{grid-template-columns:1fr 1fr}}</style>', add = [];
   const put = (id, name, html) => { S[id] = { ...block(css + html), name }; add.push(id); };
   const o = options || { color: 'blue', off: [] }, top = hookHtml(page, o.off, hexFor(o.color)); if (top) put('pt_hook', 'Hook and benefits', `<div class="pt">${top}</div>`);
   (page.sections || []).forEach((s, i) => put(`pt_story_${i + 1}`, `Picture + words ${i + 1}`, `<div class="pt pt-two"><div>${images[s.asset_id] ? `<img src="{{ '${images[s.asset_id].replace(/[^\w. -]/g, '')}' | file_img_url: '1000x' }}" alt="" loading="lazy">` : ''}</div><div><h2>${esc(clean(s.heading))}</h2>${paras(s.body)}</div></div>`));
-  const cmp = page.compare; if (cmp?.rows?.length && !o.off.includes('compare')) put('pt_compare', 'Us vs them', `<div class="pt"><h2>${esc(clean(cmp.heading))}</h2><table style="width:100%;border-collapse:collapse"><tr><th></th><th>Ours</th><th>${esc(clean(cmp.theirs))}</th></tr>${cmp.rows.slice(0, 6).map((r) => `<tr><th style="text-align:left;padding:10px 6px">${esc(clean(r.what))}</th><td style="padding:10px 6px">✓ ${esc(clean(r.ours))}</td><td style="padding:10px 6px">✗ ${esc(clean(r.theirs))}</td></tr>`).join('')}</table></div>`);
-  const picked = pickReviews(reviews), have = [...picked.top, ...picked.bottom], mine = options?.reviews === 'slots' ? [...have, ...Array.from({ length: 8 - have.length }, (_, i) => ({ rating: 5, name: 'Sample name', body: `${SAMPLE}. ${[...SAMPLE_TOP, ...SAMPLE_BOTTOM][have.length + i]}` }))] : (reviews || []).filter((r) => r.is_real).slice(0, 12);
-  if (mine.length) put('pt_reviews', 'Reviews', `<div class="pt"><h2>What buyers say</h2>${mine.map((r) => `<blockquote><div aria-label="${r.rating} out of 5 stars">${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</div>${paras(r.body)}<b>${esc(clean(r.name))}</b></blockquote>`).join('')}</div>`);
+  (page.videos || []).forEach((v, i) => { const html = videoHtml(v, videos, images); if (html) put(`pt_video_${i + 1}`, `Videos ${i + 1}`, html); });
+  const cmp = page.compare; if (cmp?.rows?.length && !o.off.includes('compare')) put('pt_compare', 'Us vs them', `<div class="pt"><h2>${esc(clean(cmp.heading))}</h2><table style="width:100%;border-collapse:collapse"><tr><th></th><th>Ours</th><th>${esc(clean(cmp.theirs))}</th></tr>${cmp.rows.slice(0, 8).map((r) => `<tr><th style="text-align:left;padding:10px 6px">${esc(clean(r.what))}</th><td style="padding:10px 6px">✓ ${esc(clean(r.ours))}</td><td style="padding:10px 6px">✗ ${esc(clean(r.theirs))}</td></tr>`).join('')}</table></div>`);
+  const slots = options?.reviews === 'slots', picked = pickReviews(reviews), mine = slots ? [...picked.top, ...picked.bottom] : (reviews || []).filter((r) => r.is_real).slice(0, 12);
+  if (mine.length || slots) put('pt_reviews', slots ? `Reviews, ${mine.length} of 8` : 'Reviews', `<div class="pt" data-pt-rv="${mine.length}"${mine.length ? '' : ' hidden'}><h2>What buyers say</h2>${mine.map((r) => `<blockquote><div aria-label="${r.rating} out of 5 stars">${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</div>${paras(r.body)}<b>${esc(clean(r.name))}</b></blockquote>`).join('')}</div>`);
   put('pt_promise', 'Guarantee', '<div class="pt"><h2>30-day money-back guarantee</h2><p>Not happy with it? Contact us within 30 days of delivery and we will help you with your return and refund.</p></div>');
-  const faqs = [...(page.faqs || []), { q: 'When will I get it?', a: `We ship within ${settings.ship_hours} hours. Delivery takes ${range} days. We email you a tracking link.` }, { q: "What if I don't like it?", a: 'You have 30 days to send it back. Contact us and we will help.' }].slice(0, 7);
+  const faqs = [...(page.faqs || []), { q: 'When will I get it?', a: `We ship within ${settings.ship_hours} hours. Delivery takes ${range} days. We email you a tracking link.` }, { q: "What if I don't like it?", a: 'You have 30 days to send it back. Contact us and we will help.' }].slice(0, 8);
   put('pt_faq', 'Questions', `<div class="pt"><h2>Questions? We have answers</h2>${faqs.map((f) => `<details><summary>${esc(clean(f.q))}</summary>${paras(f.a)}</details>`).join('')}</div>`);
   t.order.splice(t.order.indexOf('main') + 1, 0, ...add); return t;
 }
 
-function buildPresela(base, { page, settings, reviews, images, keepCount, options, typed }) {
+function buildPresela(base, { page, settings, reviews, images, keepCount, options, typed, videos = [] }) {
   const need = (o, k, what) => { if (!o?.[k]) throw new Error(`Your template changed: "${what || k}" is missing. Ask Claude to update the tool.`); return o[k]; };
   // A true copy: every setting, notice and number stays exactly as it is on the template. Only the "delivery by" date is set, from Settings (5 days).
   const t = structuredClone(base);
@@ -204,6 +223,8 @@ function buildPresela(base, { page, settings, reviews, images, keepCount, option
     S[id] = { type: 'section', name: `Picture + words ${i + 1}`, blocks: { pic, words }, block_order: ['pic', 'words'],
       settings: { content_direction: 'row', vertical_on_mobile: true, horizontal_alignment: 'center', vertical_alignment: 'center', gap: 24, section_width: 'page-width', section_height: '', background_color: '', 'padding-block-start': 18, 'padding-block-end': 18 } };
   });
+  // Videos go between the picture sections, so the page keeps moving.
+  (page.videos || []).forEach((v, i) => { const html = videoHtml(v, videos, images); if (!html) return; const id = `pt_video_${i + 1}`; S[id] = { ...block(html), name: `Videos ${i + 1}` }; story.splice(Math.min(story.length, 1 + i * 2), 0, id); });
   // Valentine's templates carry a story written for one gift (like the hug necklace). Your picture sections take its place.
   for (const k of [...t.order]) if (/^presela-valentine-/.test(S[k]?.type)) { t.order.splice(t.order.indexOf(k), 1); delete S[k]; }
   const css = t.order.indexOf('presela_story'); t.order.splice((css >= 0 ? css : t.order.indexOf('main')) + 1, 0, ...story);
@@ -214,7 +235,7 @@ function buildPresela(base, { page, settings, reviews, images, keepCount, option
 
   const faq = Object.values(S).find((x) => x.type === 'presela-product-faq'); if (!faq) throw new Error('Your template changed: the questions are missing. Ask Claude to update the tool.');
   const keep = !isOn(settings, 'b_storefaq') ? [] : faq.block_order.filter((k) => STORE_FAQ.test(faq.blocks[k].settings.question)).slice(0, 3), old = faq.blocks; faq.blocks = {}; faq.block_order = [];
-  (page.faqs || []).slice(0, 7 - keep.length).forEach((f, i) => { const k = `pt_q_${i + 1}`; faq.block_order.push(k);
+  (page.faqs || []).slice(0, 6).forEach((f, i) => { const k = `pt_q_${i + 1}`; faq.block_order.push(k);
     faq.blocks[k] = { type: 'question', settings: { question: clean(f.q), answer: paras(f.a), open_by_default: false, policy: 'none', link_text: '' } }; });
   for (const k of keep) { faq.blocks[k] = old[k]; faq.block_order.push(k); }
 
@@ -222,7 +243,7 @@ function buildPresela(base, { page, settings, reviews, images, keepCount, option
   if (clean(page.pitch_2)) buy.presela_pitch_2 = clean(page.pitch_2); if (clean(page.pitch_3)) buy.presela_pitch_3 = clean(page.pitch_3);
   const cmp = t.order.find((k) => S[k]?.type === 'presela-compare'), ours = clean(page.title).length <= 22 ? clean(page.title) : clean(settings.store_name) || 'Ours';
   if (page.compare?.rows?.length && !off.includes('compare')) {
-    const set = { heading: clean(page.compare.heading), ours, theirs: clean(page.compare.theirs), rows: page.compare.rows.slice(0, 6).map(row).map(clean).join('\n') };
+    const set = { heading: clean(page.compare.heading), ours, theirs: clean(page.compare.theirs), rows: page.compare.rows.slice(0, 8).map(row).map(clean).join('\n') };
     if (cmp) Object.assign(S[cmp].settings, set);
   }
   const drop = (o, k) => { o.block_order = o.block_order.filter((x) => x !== k); delete o.blocks[k]; };

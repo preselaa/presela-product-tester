@@ -2,8 +2,9 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { ask, keyCheck, HAIKU, SONNET, PROMPTS, obj, list, str, bool, int, maybe } from './claude.js';
 import { parseAdLibrary, kindOf, packOld, suggestPrices, parseKalodata, fromKalodataApi } from './calc.js';
-import { ICONS, LOOKS, MARK, optionsFor, samplesLeft, typedReviews, fileFor, lookFor, holidayKeys, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
-import { isOn } from './rules.js';
+import { ICONS, LOOKS, MARK, optionsFor, emptySpots, hasOldSamples, typedReviews, fileFor, lookFor, holidayKeys, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
+import { isOn, passMark, POINTS, totalScore } from './rules.js';
+import { isSample } from './samples.js';
 import { domainOf, get, readPage, safeUrl, tidyList, tidyVideos } from './read.js';
 import * as gh from './github.js';
 import { kalodata, nextStep } from './calls.js';
@@ -78,7 +79,7 @@ async function saveFound(source: any, found: { title: string; text: string; imag
 
 async function context(id: string) {
   const [product, assets, settings, permissions, reviews] = await Promise.all([db.from('products').select('*').eq('id', id).single(), db.from('assets').select('*').eq('product_id', id).order('sort').order('created_at'), db.from('settings').select('*').single(), db.from('permissions').select('*'), db.from('reviews').select('*').or(`product_id.eq.${id},product_id.is.null`).order('product_id', { nullsFirst: false }).order('created_at')]);
-  return { product: must(product) as any, assets: must(assets) as any[], settings: must(settings) as any, permissions: must(permissions) as any[], reviews: must(reviews) as any[] };
+  return { product: must(product) as any, assets: must(assets) as any[], settings: must(settings) as any, permissions: must(permissions) as any[], reviews: (must(reviews) as any[]).filter((r) => !isSample(r.body, product.data)) };
 }
 const factText = (p: any) => [...(p.facts || []).map((f: any) => `${f.fact} ("${f.quote}")`), ...String(p.my_claims || '').split('\n').map((x) => x.trim()).filter(Boolean).map((x) => `${x} (the store owner says this is true)`)].map((x, i) => `${i + 1}. ${x}`).join('\n');
 const pageKey = async (page: any, facts: any) => { const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([pageTexts(page), facts]))); return [...new Uint8Array(h)].map((x) => x.toString(16).padStart(2, '0')).join('').slice(0, 24); };
@@ -140,7 +141,7 @@ async function checkPhotos(product_id: string, step: Step, pick: boolean) {
   if (!pick) return all.length;
   const of = (u: string) => good.filter((g) => g.use === u), main = of('main'), order = [...main.slice(0, 1), ...of('in_use'), ...main.slice(1), ...of('detail')].slice(0, 7);
   for (const [i, g] of order.entries()) must(await db.from('assets').update({ selected: true, sort: 1001 + i }).eq('id', g.id).select('id'));
-  const { data: vid } = await db.from('assets').select('id').eq('product_id', product_id).eq('kind', 'video').neq('origin', 'competitor').order('sort').limit(1); if (order.length && vid?.[0]) await db.from('assets').update({ selected: true, sort: 1020 }).eq('id', vid[0].id);
+  const { data: vid } = await db.from('assets').select('id').eq('product_id', product_id).eq('kind', 'video').neq('origin', 'competitor').order('sort').limit(3); if (order.length) for (const [i, v] of (vid || []).entries()) await db.from('assets').update({ selected: true, sort: 1020 + i }).eq('id', v.id);
   return order.length;
 }
 
@@ -150,22 +151,52 @@ async function ownPages() {
     return d.products.nodes.filter((x: any) => !x.tags.includes('product-tester') && /<li>/.test(x.descriptionHtml) && x.descriptionHtml.length > 350).slice(0, 5).map((x: any) => `${x.title}\n${x.descriptionHtml.replace(/<\/(p|li)>/g, '\n').replace(/<[^>]+>/g, '').slice(0, 900)}`).join('\n\n'); } catch { return ''; }
 }
 
-async function writePage(product_id: string, step: Step, change = '') {
+async function writePage(product_id: string, step: Step, change = '', score: any = null) {
   const c = await context(product_id), pics = c.assets.filter((a) => a.selected && a.kind === 'image'); if (!c.product.facts?.length) throw new Error('No facts found in the supplier listing. Try the Grab button.');
   await step('Writing your page', 20);
-  const ideas: any[] = must(await db.from('sources').select('found').eq('product_id', product_id).eq('kind', 'competitor').eq('status', 'done'));
-  const ads: any[] = must(await db.from('ads').select('hook').eq('product_id', product_id).order('days_running', { ascending: false }).limit(10));
-  const probs = [...new Set(ideas.flatMap((s) => s.found?.problems || []))].slice(0, 12);
-  const own = isOn(c.settings, 'b_own') ? await ownPages() : '', old = c.product.page, now = change && old ? { ...old, sections: old.sections.map((s: any) => ({ heading: s.heading, body: s.body, photo_number: pics.findIndex((a) => a.id === s.asset_id) + 1 })), accepted: undefined, unsupported: undefined, checked_key: undefined } : null;
-  const r = await ask(db, { product: product_id, purpose: change ? 'Change page' : 'Write page', model: SONNET, system: PROMPTS.write(c.settings), maxTokens: 6000,
-    schema: obj({ title: str, hook: str, benefits: list(obj({ icon: { type: 'string', enum: ICONS }, text: str })), unit: str, units: str, description: str, bullets: list(obj({ bold: str, text: str })), pitch_2: str, pitch_3: str, compare: obj({ heading: str, theirs: str, rows: list(obj({ what: str, ours: str, theirs: str })) }), sections: list(obj({ heading: str, body: str, photo_number: int })), faqs: list(obj({ q: str, a: str })), seo_title: str, seo_description: str }),
-    content: `Working name: ${c.product.name}\nWHO BUYS: ${c.product.for_gift ? 'someone buying a GIFT for a person they love' : 'someone buying it for THEMSELVES'}\n\nOWNER'S RULES (every page):\n${c.settings.page_rules || 'none'}\n\nOWNER'S NOTES (this page):\n${c.product.page_notes || 'none'}\n\nFACTS (the only things you may claim):\n<page>${factText(c.product)}</page>\n\nIDEAS (buyer problems competitors talk about):\n<page>${probs.join('\n') || 'none'}</page>\n\nRIVAL AD HOOKS (beat these, never copy them):\n<page>${ads.map((a) => a.hook).filter(Boolean).join('\n') || 'none'}</page>\n\nPHOTOS:\n${pics.map((p, i) => `${i + 1}. ${p.shows || p.alt || 'product photo'}`).join('\n')}\n\nSTORE'S OWN PAGES (voice only):\n<page>${own || 'none'}</page>${change ? `\n\nCURRENT PAGE:\n<page>${JSON.stringify(now)}</page>\n\nCHANGE TO MAKE: ${change}` : ''}` });
+  const ideas: any[] = must(await db.from('sources').select('found,raw_text,domain').eq('product_id', product_id).eq('kind', 'competitor').eq('status', 'done'));
+  const ads: any[] = must(await db.from('ads').select('hook,offer').eq('product_id', product_id).order('days_running', { ascending: false }).limit(12));
+  const probs = [...new Set(ideas.flatMap((s) => s.found?.problems || []))].slice(0, 12), hooks = ads.map((a) => a.hook).filter(Boolean).join('\n') || 'none', vids = c.assets.filter((a) => a.selected && a.kind === 'video');
+  const own = isOn(c.settings, 'b_own') ? await ownPages() : '', old = c.product.page, now = change && old ? { ...old, sections: old.sections.map((s: any) => ({ heading: s.heading, body: s.body, photo_number: pics.findIndex((a) => a.id === s.asset_id) + 1 })), videos: undefined, video_sections: (old.videos || []).map((v: any) => ({ heading: v.heading, body: v.body, video_numbers: v.ids.map((id: string) => vids.findIndex((a) => a.id === id) + 1).filter(Boolean) })), accepted: undefined, unsupported: undefined, checked_key: undefined, plan: undefined, score: undefined } : null;
+  const who = `WHO BUYS: ${c.product.for_gift ? 'someone buying a GIFT for a person they love' : 'someone buying it for THEMSELVES'}`, tag = (t: string) => t.replace(/<\/?page>/gi, '');
+  const media = `PHOTOS:\n${pics.map((p, i) => `${i + 1}. ${p.shows || p.alt || 'product photo'}`).join('\n')}\n\nVIDEOS:\n${vids.map((v, i) => `${i + 1}. ${v.alt || 'you were not told what this one shows'}`).join('\n') || 'none'}`;
+  let plan = change ? old?.plan : null;
+  if (!plan && isOn(c.settings, 'b_plan')) {
+    await step(ideas.length ? 'Studying your competitors' : 'Finding the best way to sell it', 10);
+    plan = await ask(db, { product: product_id, purpose: 'Plan page', model: SONNET, system: PROMPTS.plan(c.settings), maxTokens: 3000,
+      schema: obj({ buyer: str, main_reason: str, before: str, after: str, rival_points: list(obj({ theirs: str, ours: str })), gaps: list(str), doubts: list(str), angle: str, hooks: list(str), best_hook: str, order: list(str), sections: int, rows: int, faqs: int }),
+      content: `Product: ${c.product.name}\n${who}\n\nOWNER'S RULES:\n${c.settings.page_rules || 'none'}\n\nOWNER'S NOTES:\n${c.product.page_notes || 'none'}\n\nFACTS:\n<page>${factText(c.product)}</page>\n\nCOMPETITOR PAGES:\n${ideas.slice(0, 3).map((x, i) => `Competitor ${i + 1}:\n<page>${tag(String(x.raw_text || '')).slice(0, 7000)}</page>`).join('\n') || 'none'}\n\nRIVAL AD HOOKS:\n<page>${tag(hooks)}</page>\n\n${media}` });
+    const cap = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(n) || lo)); plan = { ...plan, sections: cap(plan.sections, 3, 6), rows: cap(plan.rows, 6, 8), faqs: cap(plan.faqs, 4, 6), rival_points: plan.rival_points.slice(0, 5), hooks: plan.hooks.slice(0, 6), gaps: plan.gaps.slice(0, 6), doubts: plan.doubts.slice(0, 8), order: plan.order.slice(0, 8) };
+  }
+  await step(change ? 'Rewriting it' : 'Writing your page', 35);
+  const r = await ask(db, { product: product_id, purpose: change ? 'Change page' : 'Write page', model: SONNET, system: PROMPTS.write(c.settings), maxTokens: 7000,
+    schema: obj({ title: str, hook: str, benefits: list(obj({ icon: { type: 'string', enum: ICONS }, text: str })), unit: str, units: str, description: str, bullets: list(obj({ bold: str, text: str })), pitch_2: str, pitch_3: str, compare: obj({ heading: str, theirs: str, rows: list(obj({ what: str, ours: str, theirs: str })) }), sections: list(obj({ heading: str, body: str, photo_number: int })), video_sections: list(obj({ heading: str, body: str, video_numbers: list(int) })), faqs: list(obj({ q: str, a: str })), seo_title: str, seo_description: str }),
+    content: `Working name: ${c.product.name}\n${who}\n\nOWNER'S RULES (every page):\n${c.settings.page_rules || 'none'}\n\nOWNER'S NOTES (this page):\n${c.product.page_notes || 'none'}\n\nFACTS (the only things you may claim):\n<page>${factText(c.product)}</page>\n\nPLAN:\n${plan ? JSON.stringify(plan) : 'none, pick the best angle yourself'}\n\nIDEAS (buyer problems competitors talk about):\n<page>${probs.join('\n') || 'none'}</page>\n\nRIVAL AD HOOKS (beat these, never copy them):\n<page>${tag(hooks)}</page>\n\n${media}\n\nSTORE'S OWN PAGES (voice only):\n<page>${own || 'none'}</page>${change ? `\n\nCURRENT PAGE:\n<page>${JSON.stringify(now)}</page>\n\nCHANGE TO MAKE: ${change}` : ''}` });
   for (const k of Object.keys(r)) r[k] = JSON.parse(JSON.stringify(r[k]).replace(/\*\*/g, '')); // no stray bold marks
-  let page: any = { title: r.title, hook: r.hook, benefits: r.benefits.slice(0, 6), bullets: r.bullets.slice(0, 7), pitch_2: r.pitch_2, pitch_3: r.pitch_3, compare: { ...r.compare, rows: r.compare.rows.slice(0, 6) }, unit: r.unit, units: r.units, description: r.description, seo_title: r.seo_title, seo_description: r.seo_description, accepted: old?.accepted || [],
-    sections: r.sections.slice(0, 6).map((s: any, i: number) => ({ heading: s.heading, body: s.body, asset_id: (pics[s.photo_number - 1] || pics[i % pics.length]).id })), faqs: r.faqs.slice(0, 4) };
+  let page: any = { title: r.title, hook: r.hook, benefits: r.benefits.slice(0, 6), bullets: r.bullets.slice(0, 7), pitch_2: r.pitch_2, pitch_3: r.pitch_3, compare: { ...r.compare, rows: r.compare.rows.slice(0, 8) }, unit: r.unit, units: r.units, description: r.description, seo_title: r.seo_title, seo_description: r.seo_description, accepted: old?.accepted || [],
+    sections: r.sections.slice(0, 6).map((s: any, i: number) => ({ heading: s.heading, body: s.body, asset_id: (pics[s.photo_number - 1] || pics[i % pics.length]).id })), faqs: r.faqs.slice(0, 6), videos: vids.length ? r.video_sections.map((v: any) => ({ heading: v.heading, body: v.body, ids: [...new Set(v.video_numbers)].map((k: any) => vids[k - 1]?.id).filter(Boolean).slice(0, 3) })).filter((v: any) => v.ids.length).slice(0, 6) : [], ...(plan ? { plan } : {}) };
   await step('Checking every claim against the supplier listing', 70);
-  page = await verify(c.product, page);
+  page = await verify(c.product, page); if (score) page.score = score;
   must(await db.from('products').update({ page, page_checks: checkPage(page, c), status: ['draft', 'live'].includes(c.product.status) ? c.product.status : 'building' }).eq('id', product_id).select('id'));
+}
+
+const scoreKey = async (page: any) => pageKey({ ...page, plan: 0 }, 'score');
+async function scorePage(p: any, assets: any[], settings: any) {
+  const pics = assets.filter((a) => a.selected), names = Object.keys(POINTS);
+  const r = await ask(db, { product: p.id, purpose: 'Score page', model: SONNET, system: PROMPTS.score(settings), maxTokens: 2500, schema: obj({ points: obj(Object.fromEntries(names.map((k) => [k, int]))), weak: list(obj({ where: str, words: str, fix: str })) }),
+    content: `WHO BUYS: ${p.for_gift ? 'a gift giver' : 'the person who will use it'}. ${p.page.plan?.buyer || ''}\n\nFACTS:\n<page>${factText(p)}</page>\n\nPHOTOS AND VIDEOS:\n${pics.map((a) => `${a.kind}: ${a.kind === 'video' ? a.alt || 'demo video' : a.shows || a.alt || 'product photo'}`).join('\n')}\n\nPAGE:\n<page>${pageTexts(p.page).map(([w, t]: any) => `[${w}] ${t}`).join('\n')}</page>` });
+  return { total: totalScore(r.points, settings), points: r.points, weak: r.weak.slice(0, 6).map((x: any) => ({ where: x.where.slice(0, 60), words: x.words.slice(0, 200), fix: x.fix.slice(0, 300) })), key: await scoreKey(p.page) };
+}
+/** One round: score the page, and rewrite the weak parts if it is under your number. Autopilot runs it again until it passes or has had 2 rewrites. The best version is always the one that is kept. */
+async function polishPage(product_id: string, step: Step) {
+  const c = await context(product_id), p = c.product, was = p.page.score || {}, round = was.round || 0; await step('Scoring the page', 15);
+  const got: any = { ...(await scorePage(p, c.assets, c.settings)), round, best: was.best }; const put = async (page: any) => must(await db.from('products').update({ page, page_checks: checkPage(page, c) }).eq('id', p.id).select('id'));
+  if (got.best && got.best.score.total >= got.total) { const page = { ...got.best.page, score: { ...got.best.score, round, done: true } }; return put(page); }
+  if (got.total >= passMark(c.settings) || round >= 2 || was.once) return put({ ...p.page, score: { ...got, best: undefined, done: true } });
+  const { score: _, ...clean } = p.page, best = { page: clean, score: { total: got.total, points: got.points, weak: got.weak, key: got.key } };
+  await put({ ...p.page, score: { ...got, best } });
+  await step(`It scored ${got.total}. Making the weak parts stronger`, 45);
+  await writePage(product_id, step, `An editor scored this page ${got.total} out of 100. Fix these weak spots. Make them hit much harder, using only the FACTS. Leave the strong parts alone.\n${got.weak.map((x: any, i: number) => `${i + 1}. ${x.where}: "${x.words}" ${x.fix}`).join('\n')}`, { round: round + 1, best });
 }
 
 async function pickUpsells(product_id: string, step: Step) {
@@ -194,9 +225,9 @@ async function makeDraft(product_id: string, step: Step) {
   if (!p.shopify_product_id) { const d = await shop.gql(shop.Q.byHandle, { q: `handle:${handle}` }); if (d.products.nodes.some((x: any) => x.handle === handle)) throw new Error(`You already have a product called "${page.title}". Change the title a little.`); }
   const old = await gh.readTemplate(suffix); if (old && !p.template_suffix) throw new Error('A page file with this name already exists. Change the title a little.');
 
-  let k = 0;
+  let k = 0; const began = Date.now();
   for (const a of picked) {
-    k++; if (a.shopify_file_id) continue; await step(`Copying ${a.kind === 'video' ? 'video' : 'photo'} ${k} of ${picked.length} to Shopify`, 12 + Math.round(38 * k / picked.length));
+    k++; if (a.shopify_file_id) continue; if (Date.now() - began > 70000) throw new Error(`${k - 1} of ${picked.length} files are in Shopify. Press the button again to finish the rest.`); await step(`Copying ${a.kind === 'video' ? 'video' : 'photo'} ${k} of ${picked.length} to Shopify`, 12 + Math.round(38 * k / picked.length));
     let file: any = { alt: (a.alt || page.title).slice(0, 500), contentType: 'IMAGE', duplicateResolutionMode: 'APPEND_UUID' };
     const b = await bytesOf(a, a.kind === 'video' ? 5e7 : 2e7), type = a.kind === 'video' ? (/\.mov/i.test(a.url || a.storage_path) ? 'video/quicktime' : 'video/mp4') : imageType(b); if (!type) throw new Error(`Photo ${k} is a file type Shopify can't use. Unpick it.`);
     const filename = `${handle}-${k}.${({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'video/quicktime': 'mov' } as any)[type]}`;
@@ -214,8 +245,7 @@ async function makeDraft(product_id: string, step: Step) {
   const base = JSON.parse(stripHeader(tf[baseFile])); let keepCount: string | undefined, typed: any;
   if (old) try { typed = typedReviews(JSON.parse(stripHeader(old.text))); } catch { /* start fresh */ }
   if (old) try { const o = JSON.parse(stripHeader(old.text)).sections.main.blocks['product-details'].blocks; keepCount = (Object.values(o) as any[]).find((x) => x.type === 'presela-hourly-purchases')?.settings.count; } catch { /* start at 0 */ }
-  const text = JSON.stringify(buildTemplate(base, { look: p.template_base, page, settings: c.settings, reviews: c.reviews, images, keepCount, options: optionsFor(c.settings, p), typed }), null, 2);
-  if (live && isOn(c.settings, 'c_samples') && samplesLeft(text)) throw new Error(`${samplesLeft(text)} review spots are still samples. Add real reviews first. The live page was not changed.`);
+  const text = JSON.stringify(buildTemplate(base, { look: p.template_base, page, settings: c.settings, reviews: c.reviews, images, keepCount, options: optionsFor(c.settings, p), typed, videos: picked.filter((a) => a.kind === 'video').map((a) => a.id) }), null, 2);
   must(await db.from('products').update({ template_suffix: suffix }).eq('id', p.id).select('id'));
   const commit = old && stripHeader(old.text).trim() === text.trim() ? p.theme_commit : await gh.saveTemplate(suffix, text, page.title, old?.sha);
   await step('Waiting for your theme to update', 78);
@@ -227,6 +257,10 @@ async function makeDraft(product_id: string, step: Step) {
   const made = (await shop.gql(shop.Q.productSet, { input, identifier: p.shopify_product_id ? { id: p.shopify_product_id } : null })).productSet.product;
   must(await db.from('products').update({ shopify_product_id: made.id, shopify_handle: made.handle, theme_commit: commit, status: live ? 'live' : 'draft', checklist: { ...p.checklist, product_page: true }, photo_url: Object.keys(images).length ? nodes.find((x) => x.image)?.image.url : p.photo_url }).eq('id', p.id).select('id'));
 }
+
+// After a page is written by hand, autopilot scores it and finishes up. It never starts a draft that is not wanted: that only happens when you ticked it.
+const rerun = async (id: string) => { await db.from('products').update({ auto_steps: 0, auto_note: null }).eq('id', id); };
+const carryOn = async (jwt: string, id: string, ok: boolean, why?: string) => { if (!ok) { await db.from('products').update({ auto: false, auto_note: why }).eq('id', id); return; } await db.from('products').update({ auto: true }).eq('id', id); await nextStep(jwt, id); };
 
 const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
   async status() {
@@ -262,7 +296,7 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     if (!isId(product_id)) throw new Say('Pick a product first.');
     const { product: p, assets, settings, permissions } = await context(product_id); if (!p.auto) return { done: true };
     const stop = async (note: string) => { await db.from('products').update({ auto: false, auto_note: note }).eq('id', p.id); return { done: true }; };
-    if (p.auto_steps >= 20) return stop('Autopilot stopped after too many tries.');
+    if (p.auto_steps >= 26) return stop('Autopilot stopped after too many tries.');
     await db.from('products').update({ auto_steps: p.auto_steps + 1 }).eq('id', p.id);
     const go = () => nextStep(jwt, p.id);
     const then = async (ok: boolean, why?: string) => ok ? go() : stop(why || 'Autopilot stopped.');
@@ -276,6 +310,7 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     }
     if (p.price_1 === null) { const rival = Math.min(...src.filter((s) => s.kind === 'competitor').map((s) => Number(s.found?.price)).filter((x) => x > 0)); const best: any = suggestPrices(p, settings, isFinite(rival) ? rival : null); if (best) { for (const q of [2, 3]) if (p['compare_' + q] === null) best['compare_' + q] = packOld(best.price_1, q, best['price_' + q]); must(await db.from('products').update(best).eq('id', p.id).select('id')); } }
     if (!p.page) return startJob(p.id, 'write', (step) => writePage(p.id, step), then);
+    if (isOn(settings, 'b_score') && !p.page.score?.done && !(p.page.score?.fails >= 2)) return startJob(p.id, 'polish', (step) => polishPage(p.id, step), async (ok, why) => { if (ok) return go(); console.error('polish', why); const { data } = await db.from('products').select('page').eq('id', p.id).single(); const s = data?.page?.score || {}; await db.from('products').update({ page: { ...data?.page, score: { ...s, fails: (s.fails || 0) + 1, ...(s.fails ? { done: true, failed: why } : {}) } } }).eq('id', p.id); await go(); });
     if (!p.upsells && Deno.env.get('SHOPIFY_CLIENT_ID') && Deno.env.get('SHOPIFY_CLIENT_SECRET')) return startJob(p.id, 'upsells', (step) => pickUpsells(p.id, step), async () => { await db.from('products').update({ upsells: [] }).eq('id', p.id).is('upsells', null); await go(); });
     if (p.auto_draft && !p.shopify_product_id) {
       const page = await verify(p, p.page), stops = checkPage(page, { product: p, assets, settings, permissions }).filter((x: any) => x.level === 'stop'); if (stops.length) return stop(`Your page is ready, but fix this before the draft. ${stops[0].where}: ${stops[0].msg}`);
@@ -314,17 +349,37 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     return startJob(product_id, 'check_images', async (step) => { await checkPhotos(product_id, step, false); });
   },
 
-  async change_page({ product_id, change }) {
+  async change_page({ product_id, change }, jwt) {
     if (!isId(product_id)) throw new Say('Pick a product first.'); const text = String(change || '').trim().slice(0, 1500); if (text.length < 4) throw new Say('Say what you want changed.');
     const c = await context(product_id); if (!c.product.page) throw new Say('Write the page first.'); if (!c.assets.some((a) => a.selected && a.kind === 'image')) throw new Say('Pick your photos first.');
-    return startJob(product_id, 'write', (step) => writePage(product_id, step, text));
+    await rerun(product_id); return startJob(product_id, 'write', (step) => writePage(product_id, step, text, { once: true }), (ok, why) => carryOn(jwt, product_id, ok, why));
   },
 
-  async write_page({ product_id }) {
+  async write_page({ product_id }, jwt) {
     if (!isId(product_id)) throw new Say('Pick a product first.'); const c = await context(product_id);
     if (!c.product.facts?.length) throw new Say('Add the supplier listing first, so the page only says true things.');
     if (!c.assets.some((a) => a.selected && a.kind === 'image')) throw new Say('Pick your photos first.');
-    return startJob(product_id, 'write', (step) => writePage(product_id, step));
+    await rerun(product_id); return startJob(product_id, 'write', (step) => writePage(product_id, step), (ok, why) => carryOn(jwt, product_id, ok, why));
+  },
+
+  // Scores the page now. fix: also rewrite the weak parts, up to 2 times.
+  async score_page({ product_id, fix }, jwt) {
+    if (!isId(product_id)) throw new Say('Pick a product first.'); const c = await context(product_id), page = c.product.page; if (!page) throw new Say('Write the page first.'); if (fix && !c.assets.some((a) => a.selected && a.kind === 'image')) throw new Say('Pick your photos first.');
+    await rerun(product_id); must(await db.from('products').update({ page: { ...page, score: fix ? { round: 0 } : { once: true } } }).eq('id', product_id).select('id'));
+    return startJob(product_id, 'polish', (step) => polishPage(product_id, step), (ok, why) => carryOn(jwt, product_id, ok, why));
+  },
+
+  // The saved Shopify page, for the app's own preview frame. It only ever opens this store's own preview link.
+  async preview({ product_id }) {
+    if (!isId(product_id)) throw new Say('Pick a product first.'); const p: any = must(await db.from('products').select('shopify_product_id,template_suffix').eq('id', product_id).single()); if (!p.shopify_product_id) throw new Say('Make the Shopify draft first. Then you can see the real page here.');
+    const d = await shop.gql(shop.Q.preview, { id: p.shopify_product_id }), first = d.product?.onlineStorePreviewUrl || d.product?.onlineStoreUrl; if (!first) throw new Say('Shopify has no preview for this product. Update the draft and try again.');
+    const hosts = [new URL(d.shop.primaryDomain.url).host, d.shop.myshopifyDomain], ok = (u: URL) => u.protocol === 'https:' && (hosts.includes(u.host) || u.host.endsWith('.shopifypreview.com')); let u = new URL(first), jar = new Map<string, string>(), r: Response | null = null;
+    for (let i = 0; i < 6; i++) { if (!ok(u)) throw new Say('Shopify sent the preview somewhere unexpected.');
+      r = await fetch(u, { redirect: 'manual', headers: { 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36', accept: 'text/html', 'accept-language': 'en-US,en;q=0.9', cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') }, signal: AbortSignal.timeout(25000) });
+      for (const x of r.headers.getSetCookie?.() || []) { const [pair] = x.split(';'), at = pair.indexOf('='); jar.set(pair.slice(0, at), pair.slice(at + 1)); }
+      const to = r.headers.get('location'); if (r.status < 300 || r.status > 399 || !to) break; await r.body?.cancel(); u = new URL(to, u); }
+    const html = r?.ok ? await r.text() : ''; if (!html.includes('add-to-cart')) { console.error('preview', r?.status, html.slice(0, 200)); throw new Say('Shopify did not send the page. Try again in a minute, or open it in Shopify.'); }
+    return { html, url: `https://${hosts[0]}/` };
   },
 
   async check_page({ product_id }) {
@@ -347,7 +402,9 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
       const stops = checkPage(p.page, c).filter((x: any) => x.level === 'stop'); if (stops.length) throw new Error(`Fix this first: ${stops[0].where}: ${stops[0].msg}`);
       // Reads the real page file, so reviews changed here or in the Shopify editor both count.
       const file = `templates/product.${p.template_suffix}.json`, saved = (await shop.themeFiles([file]))[file]; if (!saved) throw new Error('Could not read this page in Shopify. Nothing went live. Try again.');
-      const left = samplesLeft(saved); if (left && isOn(c.settings, 'c_samples')) throw new Error(`Not live yet. ${left} review spot${left > 1 ? 's are' : ' is'} still a sample. Add real reviews on the Page tab, then update the draft.`);
+if (hasOldSamples(saved)) throw new Error('Not live yet. This draft was made before the new review spots. Press "Update the draft" first.');
+      const left = emptySpots(saved); if (left && isOn(c.settings, 'c_samples')) throw new Error(`Not live yet. ${left} review spot${left > 1 ? 's have' : ' has'} no real review. Add them on the Page tab, then update the draft. Or turn that rule off on the Rules page, and empty spots stay hidden.`);
+      if (isOn(c.settings, 'b_score') && p.page.score?.key !== (await scoreKey(p.page))) { await step('Scoring the page', 5); p.page = { ...p.page, score: { ...(await scorePage(p, c.assets, c.settings)), done: true } }; must(await db.from('products').update({ page: p.page }).eq('id', p.id).select('id')); }
       if (!p.page.checked_key) { await step('Checking your claims', 10); must(await db.from('products').update({ page: await verify(p, p.page) }).eq('id', p.id).select('id')); }
       must(await db.from('products').update({ approved_at: new Date().toISOString() }).eq('id', p.id).select('id'));
       await step('Setting your sales channels', 25); const ch = await shop.channels(c.settings.channels), id = p.shopify_product_id;

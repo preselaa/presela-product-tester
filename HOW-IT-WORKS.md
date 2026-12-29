@@ -216,3 +216,11 @@ AliExpress, Temu and Kalodata block servers. Grab is a bookmark that reads the p
 - Ad copy, static ads, Facebook campaigns and results reports.
 - Adding products to Reign checkouts.
 - More than one user per install. To sell it, each customer needs their own copy today.
+
+## Added Dec 29: planning, scoring, videos and the private preview
+
+- **Plan first.** `PROMPTS.plan` reads the facts, competitor pages (`sources.raw_text`) and ad hooks. It returns the buyer, main reason, rival points and stronger lines, gaps, doubts, angle, 6 hooks and a winner. It is saved in `products.page.plan`.
+- **Score.** `polishPage` scores the page out of 100 (`POINTS` in `rules.js`). Under the pass mark (90, `settings.rules.pass`) it rewrites the weak parts, up to 2 times, and keeps the best version. A change the owner asked for is scored but not rewritten. `approve` scores the page again if the words changed.
+- **Limits.** 3 to 6 picture sections, up to 8 table rows, up to 6 questions, up to 6 videos and 3 in one section. Video sections are in `page.videos` as `{heading, body, ids}`. Videos are muted, loop, and load only when on screen.
+- **Reviews.** Only real reviews are ever written to Shopify. Empty spots are left out there. `samples.js` fills them in the app's private preview only (`#/p/<id>/preview`). Samples live in `products.sample_reviews` with `sample: true`, say nothing about a product, never count in a rating, and are blocked from being saved as real reviews. Do not change this.
+- **Private preview.** The `preview` action gets the saved draft page from Shopify. The app shows it in a sandboxed frame (`preview.html`) that cannot reach the app or call out.
