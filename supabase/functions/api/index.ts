@@ -81,7 +81,7 @@ async function context(id: string) {
   const [product, assets, settings, permissions, reviews] = await Promise.all([db.from('products').select('*').eq('id', id).single(), db.from('assets').select('*').eq('product_id', id).order('sort').order('created_at'), db.from('settings').select('*').single(), db.from('permissions').select('*'), db.from('reviews').select('*').or(`product_id.eq.${id},product_id.is.null`).order('product_id', { nullsFirst: false }).order('created_at')]);
   return { product: must(product) as any, assets: must(assets) as any[], settings: must(settings) as any, permissions: must(permissions) as any[], reviews: (must(reviews) as any[]).filter((r) => !isSample(r.body, product.data)) };
 }
-const factText = (p: any) => [...(p.facts || []).map((f: any) => `${f.fact} ("${f.quote}")`), ...String(p.my_claims || '').split('\n').map((x) => x.trim()).filter(Boolean).map((x) => `${x} (the store owner says this is true)`)].map((x, i) => `${i + 1}. ${x}`).join('\n');
+const factText = (p: any) => [...(p.facts || []).filter((f: any) => !/[$]\s?\d/.test(f.fact)).map((f: any) => `${f.fact} ("${f.quote}")`), ...String(p.my_claims || '').split('\n').map((x) => x.trim()).filter(Boolean).map((x) => `${x} (the store owner says this is true)`)].map((x, i) => `${i + 1}. ${x}`).join('\n');
 const pageKey = async (page: any, facts: any) => { const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([pageTexts(page), facts]))); return [...new Uint8Array(h)].map((x) => x.toString(16).padStart(2, '0')).join('').slice(0, 24); };
 async function verify(p: any, page: any) {
   const key = await pageKey(page, factText(p)); if (page.checked_key === key) return page;
@@ -190,13 +190,12 @@ async function scorePage(p: any, assets: any[], settings: any) {
 /** One round: score the page, and rewrite the weak parts if it is under your number. Autopilot runs it again until it passes or has had 2 rewrites. The best version is always the one that is kept. */
 async function polishPage(product_id: string, step: Step) {
   const c = await context(product_id), p = c.product, was = p.page.score || {}, round = was.round || 0; await step('Scoring the page', 15);
-  const got: any = { ...(await scorePage(p, c.assets, c.settings)), round, best: was.best }; const put = async (page: any) => must(await db.from('products').update({ page, page_checks: checkPage(page, c) }).eq('id', p.id).select('id'));
-  if (got.best && got.best.score.total >= got.total) { const page = { ...got.best.page, score: { ...got.best.score, round, done: true } }; return put(page); }
-  if (got.total >= passMark(c.settings) || round >= 2 || was.once) return put({ ...p.page, score: { ...got, best: undefined, done: true } });
-  const { score: _, ...clean } = p.page, best = { page: clean, score: { total: got.total, points: got.points, weak: got.weak, key: got.key } };
-  await put({ ...p.page, score: { ...got, best } });
-  await step(`It scored ${got.total}. Making the weak parts stronger`, 45);
-  await writePage(product_id, step, `An editor scored this page ${got.total} out of 100. Fix these weak spots. Make them hit much harder, using only the FACTS. Leave the strong parts alone.\n${got.weak.map((x: any, i: number) => `${i + 1}. ${x.where}: "${x.words}" ${x.fix}`).join('\n')}`, { round: round + 1, best });
+  const got: any = await scorePage(p, c.assets, c.settings), { score: _, ...clean } = p.page, put = async (page: any) => must(await db.from('products').update({ page, page_checks: checkPage(page, c) }).eq('id', p.id).select('id'));
+  const worse = was.best && was.best.score.total >= got.total, best = worse ? was.best : { page: clean, score: got }, now = best.score;
+  if (now.total >= passMark(c.settings) || round >= 2 || was.once) return put({ ...best.page, score: { ...now, round, done: true } });
+  await put({ ...best.page, score: { ...now, round, best } });
+  await step(`It scored ${now.total}. Making the weak parts stronger`, 45);
+  await writePage(product_id, step, `An editor scored this page ${now.total} out of 100. Fix these weak spots. Make them hit much harder, using only the FACTS. Leave the strong parts alone.${worse ? ' The last rewrite did not score higher, so try a bolder way.' : ''}\n${now.weak.map((x: any, i: number) => `${i + 1}. ${x.where}: "${x.words}" ${x.fix}`).join('\n')}`, { round: round + 1, best });
 }
 
 async function pickUpsells(product_id: string, step: Step) {
@@ -303,7 +302,7 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     const src: any[] = must(await db.from('sources').select('*').eq('product_id', p.id).order('created_at'));
     const next = src.find((s) => s.status === 'queued' && s.kind === 'supplier') || src.find((s) => s.status === 'queued');
     if (next) { await db.from('sources').update({ status: 'reading' }).eq('id', next.id); return startJob(p.id, 'read', (step) => readSource(next, {}, step), (ok, why) => (ok || next.kind !== 'supplier' ? go() : then(false, why))); }
-    if (!src.some((s) => s.kind === 'supplier' && s.status === 'done')) return stop('Add the supplier listing. Your page can only say what the supplier says.');
+    if (!p.page && !src.some((s) => s.kind === 'supplier' && s.status === 'done')) return stop('Add the supplier listing. Your page can only say what the supplier says.');
     if (!assets.some((a) => a.selected && a.kind === 'image')) {
       if (!assets.some((a) => a.origin !== 'competitor' && a.kind === 'image')) return stop('No supplier photos found. Add your own on the Photos tab.');
       return startJob(p.id, 'check_images', async (step) => { if (!(await checkPhotos(p.id, step, true))) throw new Error('No clean photos found. Pick some on the Photos tab.'); }, then);
@@ -402,7 +401,7 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
       const stops = checkPage(p.page, c).filter((x: any) => x.level === 'stop'); if (stops.length) throw new Error(`Fix this first: ${stops[0].where}: ${stops[0].msg}`);
       // Reads the real page file, so reviews changed here or in the Shopify editor both count.
       const file = `templates/product.${p.template_suffix}.json`, saved = (await shop.themeFiles([file]))[file]; if (!saved) throw new Error('Could not read this page in Shopify. Nothing went live. Try again.');
-if (hasOldSamples(saved)) throw new Error('Not live yet. This draft was made before the new review spots. Press "Update the draft" first.');
+      if (hasOldSamples(saved)) throw new Error('Not live yet. This draft was made before the new review spots. Press "Update the draft" first.');
       const left = emptySpots(saved); if (left && isOn(c.settings, 'c_samples')) throw new Error(`Not live yet. ${left} review spot${left > 1 ? 's have' : ' has'} no real review. Add them on the Page tab, then update the draft. Or turn that rule off on the Rules page, and empty spots stay hidden.`);
       if (isOn(c.settings, 'b_score') && p.page.score?.key !== (await scoreKey(p.page))) { await step('Scoring the page', 5); p.page = { ...p.page, score: { ...(await scorePage(p, c.assets, c.settings)), done: true } }; must(await db.from('products').update({ page: p.page }).eq('id', p.id).select('id')); }
       if (!p.page.checked_key) { await step('Checking your claims', 10); must(await db.from('products').update({ page: await verify(p, p.page) }).eq('id', p.id).select('id')); }

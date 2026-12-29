@@ -80,7 +80,7 @@ export const hexFor = (color) => { if (COLORS[color]) return COLORS[color][1]; l
 const row = (r) => [r.what, r.ours, r.theirs].map((x) => String(x ?? '').replace(/\s*[|\n]+\s*/g, ' ').trim()).join(' | ');
 
 export function pageTexts(page) {
-  const out = [['Title', page.title], ['Hook', page.hook], ...(page.benefits || []).map((b, i) => [`Benefit ${i + 1}`, b.text]), ['Description', page.description], ...(page.bullets || []).map((b, i) => [`Bullet ${i + 1}`, `${b.bold}: ${b.text}`]), ['Buy 2 line', page.pitch_2], ['Buy 3 line', page.pitch_3], ['Table title', page.compare?.heading], ...(page.compare?.rows || []).map((r, i) => [`Table row ${i + 1}`, `${r.what}: ours ${r.ours}. Others ${r.theirs}`]), ['Search title', page.seo_title], ['Search text', page.seo_description]];
+  const out = [['Title', page.title], ['Hook', page.hook], ...(page.benefits || []).map((b, i) => [`Benefit ${i + 1}`, b.text]), ['Description', page.description], ...(page.bullets || []).map((b, i) => [`Bullet ${i + 1}`, `${b.bold}: ${b.text}`]), ['Buy 2 line', page.pitch_2], ['Buy 3 line', page.pitch_3], ['Table title', page.compare?.heading], ...(page.compare?.rows || []).map((r, i) => [`Table row ${i + 1}`, `${r.what}: ours ${r.ours}. ${page.compare.theirs || 'Others'}: ${r.theirs}`]), ['Search title', page.seo_title], ['Search text', page.seo_description]];
   (page.sections || []).forEach((s, i) => { out.push([`Picture section ${i + 1} title`, s.heading]); out.push([`Picture section ${i + 1}`, s.body]); });
   (page.videos || []).forEach((v, i) => { out.push([`Video section ${i + 1} title`, v.heading]); out.push([`Video section ${i + 1}`, v.body]); });
   (page.faqs || []).forEach((f, i) => { out.push([`Question ${i + 1}`, f.q]); out.push([`Answer ${i + 1}`, f.a]); });

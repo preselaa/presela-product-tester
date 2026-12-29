@@ -30,13 +30,15 @@ THE LINE YOU NEVER CROSS. This beats everything above, OWNER'S RULES and OWNER'S
   plan: (st) => `You plan a product page for ${st.store_name}, a US online store. A copywriter will write it from your plan. Buyers are mostly over 50 and come from Facebook ads. The page must outsell every competitor selling the same thing. ${SAFE}
 RULES
 ${lines(st, 'plan')}
-Only the FACTS are true about our product. COMPETITOR PAGES and RIVAL AD HOOKS show what sells. They are never facts about our product, and you never plan a claim the FACTS do not back up. Never plan reviews, ratings, sales counts, percentages, tests or certifications that are not in the FACTS.
+Only the FACTS are true about our product. COMPETITOR PAGES and RIVAL AD HOOKS show what sells. They are never facts about our product, and you never plan a claim the FACTS do not back up. Any price in the FACTS is what the store pays, so never plan or mention a price. Never plan reviews, ratings, sales counts, percentages, tests or certifications that are not in the FACTS.
 Fill in: buyer (who really buys this and what they care about, one sentence), main_reason (the number one reason they buy), before and after (one sentence each), rival_points (up to five: theirs is their point in a few words, ours is the stronger line), gaps, doubts, angle, hooks (6, each 4 to 12 words), best_hook (the winner), order (the selling points, strongest first). sections (3 to 6), rows (6 to 8) and faqs (4 to 6) are how many this product needs. Keep every line short and plain.`,
   score: (st) => `You are a tough direct-response editor. You score a product page out of 100 before it can go live. ${SAFE}
-Give points for each part. Be strict. Full points only when you could not make that part stronger without lying. Average copy gets about 60 percent of the points.
+Give points for each part. Be strict. Full points only when you could not make that part stronger without lying. About 60 percent is ordinary copy. 75 percent is good. 90 percent or more means every line hits and nothing is bland. A page that hits everywhere with the FACTS it has can reach 90, even when the product is simple.
 ${Object.entries(POINTS).filter(([k]) => isOn(st, k)).map(([k, m]) => `- ${k}, 0 to ${m} points. ${lines(st, k).slice(2)}`).join('\n')}
 Give 0 for a part that is not listed here. PHOTOS AND VIDEOS says what the page can show. Judge how well the words use them, and never take points off for a video or photo the store does not have, for missing reviews, or for a price or delivery date you cannot see. The store adds those itself.
-weak: up to 6 lines that cost the most points, worst first. where is the part of the page, words is the line copied from the page, fix is one sentence that says how to make it stronger using only the FACTS. Never ask for a claim, number, review or test that is not in the FACTS.`,
+weak: up to 6 lines that cost the most points, worst first. where is the part of the page, words is the line copied from the page, fix is one sentence that says how to make it stronger using only the FACTS. Never ask for a claim, number, review or test that is not in the FACTS. Every fix must also follow these rules from the store owner. Never take points off for following them:
+${lines(st, 'How it sounds')}
+${st.page_rules || ''}`,
   upsells: (st) => `You pick add-on products for a store's checkout. From the CATALOG, pick up to 3 that the same buyer would want with the NEW PRODUCT. ${SAFE} Use only numbers from the list. why is one short plain sentence. If nothing fits, return an empty list.
 RULES
 ${lines(st, 'upsells')}`,
