@@ -1,6 +1,6 @@
 // Presela Product Tester engine. Every request must come from the signed-in owner.
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
-import { ask, HAIKU, SONNET, PROMPTS, obj, list, str, bool, int, maybe } from './claude.js';
+import { ask, keyCheck, HAIKU, SONNET, PROMPTS, obj, list, str, bool, int, maybe } from './claude.js';
 import { parseAdLibrary, kindOf, packOld, suggestPrices, parseKalodata, fromKalodataApi } from './calc.js';
 import { ICONS, LOOKS, MARK, optionsFor, fileFor, lookFor, holidayKeys, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
 import { domainOf, get, readPage, safeUrl, tidyList, tidyVideos } from './read.js';
@@ -176,7 +176,7 @@ async function pickUpsells(product_id: string, step: Step) {
 
 async function makeDraft(product_id: string, step: Step) {
   await step('Checking your page', 4); const c = await context(product_id), p = c.product; if (!p.page) throw new Error('Write the page first.');
-  const page = await verify(p, p.page), checks = checkPage(page, c), stops = checks.filter((x: any) => x.level === 'stop');
+  const page = await verify(p, p.page).catch((e) => { console.error('claims not checked', e.message); return { ...p.page, checked_key: null }; }), checks = checkPage(page, c), stops = checks.filter((x: any) => x.level === 'stop');
   must(await db.from('products').update({ page, page_checks: checks }).eq('id', p.id).select('id'));
   if (stops.length) throw new Error(`${stops.length} thing${stops.length > 1 ? 's' : ''} to fix first: ${stops[0].where}: ${stops[0].msg}`);
   const live = p.status === 'live', picked = c.assets.filter((a) => a.selected), handle = p.shopify_handle || slug(page.title);
@@ -226,7 +226,7 @@ async function makeDraft(product_id: string, step: Step) {
 const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
   async status() {
     const set: any = must(await db.from('settings').select('*').single());
-    const has = (k: string) => !!Deno.env.get(k); const out: any = { claude: has('ANTHROPIC_API_KEY'), kalodata: has('KALODATA_API_KEY'), shopify: 'missing', github: 'missing', theme: 'unknown', looks: [] };
+    const has = (k: string) => !!Deno.env.get(k); const out: any = { claude: await keyCheck(), kalodata: has('KALODATA_API_KEY'), shopify: 'missing', github: 'missing', theme: 'unknown', looks: [] };
     if (has('SHOPIFY_CLIENT_ID') && has('SHOPIFY_CLIENT_SECRET')) try {
       const d = await shop.gql(shop.Q.scopes); const have = d.currentAppInstallation.accessScopes.map((s: any) => s.handle);
       const need = ['write_products', 'write_files', 'read_themes', 'read_publications', 'write_publications'].filter((s) => !have.includes(s) && !(s.startsWith('read_') && have.includes(s.replace('read_', 'write_'))));
@@ -332,6 +332,7 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     const c = await context(product_id), p = c.product; if (p.status !== 'draft' || !p.shopify_product_id) throw new Say('Make the Shopify draft first.');
     return startJob(product_id, 'publish', async (step) => {
       const stops = checkPage(p.page, c).filter((x: any) => x.level === 'stop'); if (stops.length) throw new Error(`Fix this first: ${stops[0].where}: ${stops[0].msg}`);
+      if (!p.page.checked_key) { await step('Checking your claims', 10); must(await db.from('products').update({ page: await verify(p, p.page) }).eq('id', p.id).select('id')); }
       must(await db.from('products').update({ approved_at: new Date().toISOString() }).eq('id', p.id).select('id'));
       await step('Setting your sales channels', 25); const ch = await shop.channels(c.settings.channels), id = p.shopify_product_id;
       // Channels are set while it is still a draft, so it can never show up on Shop, even for a second.

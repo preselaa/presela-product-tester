@@ -90,6 +90,7 @@ export function checkPage(page, { product, assets, settings, permissions }) {
     if (n(c) !== null && n(p) !== null && n(c) <= n(p)) stop(`Buy ${i} old price`, 'Must be higher than the price.');
   }
   if (n(product.price_1) !== null && n(product.price_2) !== null && n(product.price_2) >= 2 * n(product.price_1) + 0.01) warn('Buy 2 price', 'Buying 2 saves nothing right now.');
+  if (page.checked_key === null) warn('Claim', 'Claude could not check your claims yet. It will try again before you publish.');
   const flat = (x) => String(x).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), whole = flat(pageTexts(page).map(([, t]) => t).join(' '));
   for (const u of page.unsupported || []) if (whole.includes(flat(u.text)) && !(page.accepted || []).includes(u.text)) warn('Claim', `"${u.text}" is not in the supplier listing. ${u.why || ''}`);
   const seen = new Set(); return out.filter((x) => { const k = x.where + x.msg; return !seen.has(k) && seen.add(k); });

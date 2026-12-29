@@ -4,8 +4,20 @@ export const HAIKU = 'claude-haiku-5-5', SONNET = 'claude-sonnet-5-6';
 const RATE = { [HAIKU]: (t) => (t > 100000 ? [0.5, 2.5] : [0.1, 0.5]), [SONNET]: () => [2, 10] };
 export const cost = (model, i, o) => { const [a, b] = RATE[model](i); return (i * a + o * b) / 1e6; };
 
+// Fixes common paste mistakes: spaces, quotes, line breaks, or NAME=value.
+const myKey = () => (Deno.env.get('ANTHROPIC_API_KEY') || '').replace(/^\s*ANTHROPIC_API_KEY\s*[=:]/i, '').replace(/[^A-Za-z0-9_-]/g, '');
+/** Really tries the key (free). Returns 'ok' or what is wrong with it, never the key. */
+export async function keyCheck() {
+  const k = myKey(); if (!k) return 'missing';
+  if (!k.startsWith('sk-ant-')) return 'What is saved is not a Claude key. A Claude key starts with sk-ant-. Make a new one and paste it again.';
+  if (k.startsWith('sk-ant-admin')) return 'That is an admin key. Make a normal API key instead.';
+  if (k.startsWith('sk-ant-oat')) return 'That is a login token, not an API key. Make an API key instead.';
+  try { const r = await fetch('https://api.anthropic.com/v1/models?limit=1', { headers: { 'x-api-key': k, 'anthropic-version': '2023-06-01' }, signal: AbortSignal.timeout(10000) }); await r.body?.cancel();
+    return r.ok ? 'ok' : r.status === 401 ? 'Claude says this key is wrong. It may be cut off, turned off or deleted. Make a new one and paste the whole thing.' : r.status === 403 ? 'Claude says this key is not allowed to do this.' : 'ok'; } catch { return 'ok'; }
+}
+
 export async function ask(db, { product, purpose, model, system, content, schema, maxTokens = 4000 }) {
-  const key = Deno.env.get('ANTHROPIC_API_KEY'); if (!key) throw new Error('Your Claude key is missing in Supabase secrets.');
+  const key = myKey(); if (!key) throw new Error('Your Claude key is missing in Supabase secrets.');
   const parts = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
   const guess = Math.ceil((system.length + JSON.stringify(schema).length + parts.reduce((a, p) => a + (p.text?.length || 0), 0)) / 2.5) + parts.filter((p) => p.type === 'image').length * 5000 + 500;
   const { data: hold, error } = await db.rpc('reserve_ai', { p_product: product, p_purpose: purpose, p_model: model, p_max: cost(model, guess, maxTokens) });
