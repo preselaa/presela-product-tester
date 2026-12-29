@@ -175,7 +175,7 @@ function hookHtml(page, off, hex) {
 /** Turns any brand blue (dark, light or pale) into the same shade of the new color. Leaves every other color alone. Also runs in the shopper's browser, so it must not use anything outside itself. */
 export function shiftBlue(r, g, b, to) {
   var hsl = function (x) { var R = x[0] / 255, G = x[1] / 255, B = x[2] / 255, M = Math.max(R, G, B), m = Math.min(R, G, B), d = M - m, L = (M + m) / 2, H = 0; if (d) { H = M === R ? ((G - B) / d + 6) % 6 : M === G ? (B - R) / d + 2 : (R - G) / d + 4; } return [H * 60, d ? d / (1 - Math.abs(2 * L - 1)) : 0, L]; };
-  var c = hsl([r, g, b]); if (c[0] < 193 || c[0] > 238 || c[1] < 0.12 || c[2] > 0.995) return null; if (r === 25 && g === 55 && b === 106) return to;
+  var c = hsl([r, g, b]); if (c[0] < 191 || c[0] > 238 || c[1] < 0.12 || c[2] > 0.995) return null; if (r === 25 && g === 55 && b === 106) return to;
   var t = hsl(to), L = c[2] < 0.42 ? Math.min(0.42, c[2] * t[2] / 0.257) : c[2], S = Math.min(t[1], c[1] * 1.1, c[2] > 0.8 ? 0.45 : 1), C = (1 - Math.abs(2 * L - 1)) * S, h = t[0] / 60, X = C * (1 - Math.abs(h % 2 - 1)), k = L - C / 2, p = h < 1 ? [C, X, 0] : h < 2 ? [X, C, 0] : h < 3 ? [0, C, X] : h < 4 ? [0, X, C] : h < 5 ? [X, 0, C] : [C, 0, X];
   return p.map(function (v) { return Math.round((v + k) * 255); });
 }

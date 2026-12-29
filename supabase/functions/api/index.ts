@@ -482,6 +482,10 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     for (let i = 0; i < 6; i++) { html = await open(); if (html.includes('add-to-cart') && (!p.synced_mark?.startsWith('<!--') || html.includes(p.synced_mark))) break; await new Promise((x) => setTimeout(x, 2500)); } // Shopify can take a few seconds to show a new version
     if (!html.includes('add-to-cart')) { console.error('preview', html.slice(0, 200)); throw new Say('Shopify did not send the page. Try again in a minute, or open it in Shopify.'); }
     const seen = html.match(MARK_RE);
+    // The app shows this in a locked frame, where the page's color script can't read the store's own style files. So they are put inside the page.
+    const links = [...html.matchAll(/<link\b[^>]*rel=["']stylesheet["'][^>]*>/gi)].map((m) => ({ tag: m[0], href: (m[0].match(/href=["']([^"']+)/i) || [])[1]?.replace(/&amp;/g, '&') })).filter((x) => x.href && /\/cdn\/shop\/|\/cdn\/shopifycloud\//.test(x.href)).slice(0, 25);
+    const sheets = await Promise.all(links.map(async (x) => { try { const u = new URL(x.href, `https://${hosts[0]}/`); if (!hosts.includes(u.host) && !u.host.endsWith('.shopifypreview.com') && u.host !== 'cdn.shopify.com') return null; const r = await fetch(u, { signal: AbortSignal.timeout(12000) }); if (!r.ok) return null; const css = (await r.text()).replace(/url\(\s*(['"]?)(?!data:|https?:|\/\/|#)([^'")]+)\1\s*\)/g, (_m, q, p) => `url(${q}${new URL(p, u).href}${q})`); return css.length > 1.5e6 || /<\/style/i.test(css) ? null : { tag: x.tag, css, media: (x.tag.match(/media=["']([^"']+)/i) || [])[1] }; } catch { return null; } }));
+    for (const x of sheets) if (x) html = html.replace(x.tag, () => `<style${x.media && x.media !== 'print' ? ` media="${x.media}"` : ''}>${x.css}</style>`);
     return { html, url: `https://${hosts[0]}/`, rev: seen ? Number(seen[1]) : null, late: !!p.synced_mark?.startsWith('<!--') && seen?.[0] !== p.synced_mark };
   },
 
