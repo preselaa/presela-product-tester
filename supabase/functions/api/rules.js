@@ -82,7 +82,7 @@ export const GROUPS = [
   ['Facebook ads', 'adcopy', [
     ['a_hooks', `Plan the hooks first. Start from the ADS RUNNING NOW, longest running first. Keep the idea that works and make it hit harder. Never copy their words.`],
     ['a_problem', `Frame everything around the buyer's own problem. Show one real moment from their life. Don't list benefits.`],
-    ['a_talk', `Write how people talk, in 6th-grade words. Short lines. Each line has to pull them into the next one.`],
+    ['a_talk', `Write how people talk, in 6th-grade words. No specs people won't get, like watts or mm. Short lines. Each line has to pull them into the next one.`],
     ['a_doubt', `Answer the biggest doubt with the claim, then the proof from the FACTS, then what it means for them.`],
     ['a_words', `Use the buyers' own words from COMPLAINTS and REVIEWS when they fit. Never quote someone who is not in REVIEWS.`],
     ['a_notlike', `Never say "it's like X but Y". No "Today only:" or other short label with a colon. It sounds like AI.`],
@@ -96,7 +96,7 @@ export const GROUPS = [
     ['a_static', `A photo ad shows a real moment, not only the product. Keep it simple with lots of empty space. Never a list with checkmarks.`],
     ['a_video', `Plan each video shot by shot. Say exactly what we see, what we hear and the words someone says. The first shot shows the problem within 2 seconds.`]]],
   ['How the page is built', 'build', [
-    ['b_search', `Search the web for stores that sell the same thing, and read their pages`, 'Costs about 4 cents a product. Off: it only uses the links you add.'],
+    ['b_search', `Search the web for stores that sell the same thing, and read their pages`, 'Costs about 6 cents a product. Off: it only uses the links you add.'],
     ['b_ads', `Write ad ideas after the page is done`, 'Costs about 4 cents a product. Off: you can still press the button on the Ads tab.'],
     ['b_plan', `Study the competitors and plan the page before writing it`, 'Off: cheaper, but the page is weaker.'],
     ['b_score', `Score every page out of 100 before it can go live, and rewrite the weak parts when it scores too low`, 'It rewrites up to 2 times and keeps the best one. The score is about the words. It does not predict sales.'],

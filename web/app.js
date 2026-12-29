@@ -329,10 +329,10 @@ async function sendGrab(id, kind, auto) {
 }
 const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') && !document.hidden;
 function watch(id) { clearTimeout(poll); poll = setTimeout(async () => { if (route()[1] !== id) return; try {
-  const [[j], p] = await Promise.all([q(sb.from('jobs').select('*').eq('product_id', id).order('created_at', { ascending: false }).limit(1)), q(sb.from('products').select('auto,auto_note').eq('id', id).single())]), was = S.jobs[0], moved = was && j && was.id !== j.id; S.jobs = j ? [j] : []; Object.assign(S.p, p);
+  const [[j], p] = await Promise.all([q(sb.from('jobs').select('*').eq('product_id', id).order('created_at', { ascending: false }).limit(1)), q(sb.from('products').select('auto,auto_note').eq('id', id).single())]), was = S.jobs[0], byItself = S.p.auto, moved = was && j && was.id !== j.id; S.jobs = j ? [j] : []; Object.assign(S.p, p);
   if (j?.status === 'running' || p.auto) { $('#job').innerHTML = e(jobBox()); if (moved && !typing()) return draw(true); return watch(id); }
   if (j?.status === 'done' && j.kind === 'find' && Date.now() - new Date(j.updated_at) < 9000) return watch(id); // the report starts right after the search
-  if (j?.status === 'done') await after(j); if (/ready/i.test(p.auto_note || '') && route()[2] !== 'page' && was?.status === 'running') history.replaceState(null, '', `#/p/${id}/${/draft/i.test(p.auto_note) && !/before the draft/i.test(p.auto_note) ? 'shopify' : 'page'}`); await draw(true); if (j?.status === 'done') toast('Done'); else if (j) toast(j.error, 1);
+  if (j?.status === 'done') await after(j); if (byItself && /ready/i.test(p.auto_note || '') && route()[2] !== 'page' && was?.status === 'running') history.replaceState(null, '', `#/p/${id}/${/draft/i.test(p.auto_note) && !/before the draft/i.test(p.auto_note) ? 'shopify' : 'page'}`); await draw(true); if (j?.status === 'done') toast('Done'); else if (j) toast(j.error, 1);
 } catch { watch(id); } }, 1800); }
 function watchHome() { clearTimeout(poll); if (!S.products.some((p) => p.auto) && !S.jobs.length) return; poll = setTimeout(async () => { if (route()[0]) return; try { const [products, jobs] = await Promise.all([q(sb.from('products').select('*').order('created_at', { ascending: false }).limit(300)), q(sb.from('jobs').select('*').eq('status', 'running'))]); S.products = products; S.jobs = jobs; const b = $('#board'); if (b) b.innerHTML = e(boardHtml()); } catch { /* try again next time */ } watchHome(); }, 3000); }
 let thenWrite = null;
