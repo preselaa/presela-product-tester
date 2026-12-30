@@ -37,7 +37,7 @@ export async function ask(db, { product, purpose, model, system, content, schema
   try { return JSON.parse(d.content.filter((c) => c.type === 'text').map((c) => c.text).join('')); } catch { throw new Error('Claude sent a broken answer. Try again.'); }
 }
 /** Lets Claude search the web. Gives back its notes and every page the search really returned, so a link can never be made up. */
-export async function search(db, { product, purpose, system, content, uses = 3, blocked = [] }) {
+export async function search(db, { product, purpose, system, content, uses = 4, blocked = [] }) {
   const key = myKey(); if (!key) throw new Error('Your Claude key is missing in Supabase secrets.');
   const { data: hold, error } = await db.rpc('reserve_ai', { p_product: product, p_purpose: purpose, p_model: HAIKU, p_max: cost(HAIKU, 150000, 4000) + uses * 0.01 });
   if (error) throw new Error(error.message.replace(/^.*?CAP: /, ''));

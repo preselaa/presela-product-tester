@@ -53,7 +53,7 @@ async function bytesOf(a: any, max: number) {
   const r = await get(a.url, { max, accept: 'image/jpeg,image/png,image/webp,video/mp4,*/*;q=0.5', timeout: 60000 }); if (!r.ok) throw new Error(`Photo link did not open (${r.status}).`); return r.bytes;
 }
 
-const FACTS = obj({ name: str, facts: list(obj({ fact: str, quote: str })), problems: list(str), price: maybe, shipping: maybe, price_is_deal: bool, has_sizes: bool });
+const FACTS = obj({ name: str, facts: list(obj({ fact: str, quote: str })), problems: list(str), price: maybe, shipping: maybe, price_is_deal: bool, sold_out: bool, has_sizes: bool });
 const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 async function saveFound(source: any, found: { title: string; text: string; images: string[]; videos: string[] }, step: Step) {
@@ -66,13 +66,13 @@ async function saveFound(source: any, found: { title: string; text: string; imag
   const rows = [...found.images.map((url) => ({ url, kind: 'image' })), ...found.videos.map((url) => ({ url, kind: 'video' }))].map((a, i) => ({ ...a, sort: i, product_id: source.product_id, source_id: source.id, origin: source.kind, domain: source.domain }));
   if (rows.length) must(await db.from('assets').upsert(rows, { onConflict: 'product_id,url', ignoreDuplicates: true }).select('id'));
   must(await db.from('sources').update({ status: 'done', title: (found.title || r.name).slice(0, 300), raw_text: found.text.slice(0, 60000), message: null,
-    found: { facts, problems: r.problems.slice(0, 6), price: r.price, shipping: r.shipping, price_is_deal: r.price_is_deal, images: found.images.length, videos: found.videos.length } }).eq('id', source.id).select('id'));
+    found: { facts, problems: r.problems.slice(0, 6), price: r.price, shipping: r.shipping, price_is_deal: r.price_is_deal, sold_out: r.sold_out, images: found.images.length, videos: found.videos.length } }).eq('id', source.id).select('id'));
   const p: any = must(await db.from('products').select('*').eq('id', source.product_id).single());
   const patch: any = { status: p.status === 'new' ? 'researching' : p.status };
   if (p.name_auto && source.kind === 'supplier' && r.name) { patch.name = r.name.slice(0, 80); patch.name_auto = false; }
   if (source.kind === 'supplier') {
     const all: any[] = must(await db.from('sources').select('found').eq('product_id', p.id).eq('kind', 'supplier').eq('status', 'done')); const seen = new Set();
-    patch.facts = all.flatMap((s) => s.found?.facts || []).filter((f) => { const k = squash(f.fact); return !seen.has(k) && seen.add(k); });
+    patch.facts = [...all.flatMap((s) => s.found?.facts || []), ...(p.facts || []).filter((f: any) => f.photo)].filter((f) => { const k = squash(f.fact); return !seen.has(k) && seen.add(k); });
     if (p.item_cost === null && r.price > 0) { patch.item_cost = r.price; patch.cost_is_regular_price = !r.price_is_deal; if (r.shipping !== null && r.shipping >= 0) patch.ship_cost = r.shipping; }
     if (!p.photo_url && found.images[0]) patch.photo_url = found.images[0];
   }
@@ -140,14 +140,19 @@ async function readKalodata(source: any, x: any, step: Step) {
 async function checkPhotos(product_id: string, step: Step, pick: boolean) {
   let q = db.from('assets').select('*').eq('product_id', product_id).eq('kind', 'image').eq('checked', false); if (pick) q = q.neq('origin', 'competitor');
   const st: any = must(await db.from('settings').select('*').single());
-  const all: any[] = must(await q.order('selected', { ascending: false }).order('sort').limit(pick ? 18 : 30)), good: any[] = [];
+  const all: any[] = must(await q.order('selected', { ascending: false }).order('sort').limit(pick ? 18 : 30)), good: any[] = [], printed: any[] = [];
   for (let i = 0; i < all.length; i += 6) {
     await step(`${pick ? 'Choosing the best photos' : 'Checking photos'}: ${Math.min(i + 6, all.length)} of ${all.length}`, 5 + Math.round(90 * i / all.length));
     const ok = (await Promise.all(all.slice(i, i + 6).map(async (a) => { try { const b = await bytesOf(a, 5e6), t = imageType(b); return t ? { a, part: { type: 'image', source: { type: 'base64', media_type: t, data: b64(b) } } } : null; } catch { return null; } }))).filter(Boolean) as any[]; if (!ok.length) continue;
-    const r = await ask(db, { product: product_id, purpose: 'Check photos', model: HAIKU, system: PROMPTS.images(st), maxTokens: 2500, schema: obj({ photos: list(obj({ number: int, shows: str, other_brand: bool, customer_photo: bool, reason: str, use: { type: 'string', enum: ['main', 'in_use', 'detail', 'skip'] } })) }),
+    const r = await ask(db, { product: product_id, purpose: 'Check photos', model: HAIKU, system: PROMPTS.images(st), maxTokens: 5000, schema: obj({ photos: list(obj({ number: int, shows: str, other_brand: bool, customer_photo: bool, reason: str, use: { type: 'string', enum: ['main', 'in_use', 'detail', 'skip'] }, printed: list(obj({ fact: str, quote: str })) })) }),
       content: [...ok.flatMap((o, k) => [{ type: 'text', text: `Photo ${k + 1}:` }, o.part]), { type: 'text', text: `Check all ${ok.length} photos.` }] });
-    for (const p of r.photos) { const o = ok[p.number - 1]; if (!o) continue; if (!isOn(st, 'p_brand')) p.other_brand = false; if (!isOn(st, 'p_customer')) p.customer_photo = false; const flagged = p.other_brand || p.customer_photo; if (!flagged && p.use !== 'skip') good.push({ id: o.a.id, use: p.use });
+    for (const p of r.photos) { const o = ok[p.number - 1]; if (!o) continue; if (!isOn(st, 'p_brand')) p.other_brand = false; if (!isOn(st, 'p_customer')) p.customer_photo = false; const flagged = p.other_brand || p.customer_photo; if (o.a.origin === 'supplier' && !p.customer_photo) printed.push(...(p.printed || [])); if (!flagged && p.use !== 'skip') good.push({ id: o.a.id, use: p.use });
       await db.from('assets').update({ checked: true, shows: p.shows.slice(0, 300), alt: o.a.alt || p.shows.slice(0, 200), flagged, flag_reason: flagged ? (p.customer_photo ? 'Looks like a customer photo. ' : '') + p.reason.slice(0, 200) : null, ...(p.customer_photo ? { selected: false } : {}) }).eq('id', o.a.id); }
+  }
+  if (printed.length) { // suppliers print the size, the box contents and the setup steps on their photos, not in the text
+    const pr: any = must(await db.from('products').select('facts').eq('id', product_id).single()), have = pr.facts || [], seen = new Set(have.map((f: any) => squash(f.fact)));
+    const more = printed.map((f) => ({ fact: String(f.fact).slice(0, 200), quote: String(f.quote).slice(0, 200), photo: true })).filter((f) => { const k = squash(f.fact); return squash(f.quote).length > 2 && !/[$]\s?\d/.test(f.fact + f.quote) && !seen.has(k) && seen.add(k); }).slice(0, 20);
+    if (more.length) must(await db.from('products').update({ facts: [...have, ...more] }).eq('id', product_id).select('id'));
   }
   if (!pick) return all.length;
   const of = (u: string) => good.filter((g) => g.use === u), main = of('main'), order = [...main.slice(0, 1), ...of('in_use'), ...main.slice(1), ...of('detail')].slice(0, 7);
@@ -375,11 +380,11 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     if (!p.page && !src.some((s) => s.kind === 'supplier' && s.status === 'done')) { const bad = src.find((s) => s.kind === 'supplier' && ['blocked', 'error'].includes(s.status)); return stop(bad ? `Your turn. ${bad.domain} ${bad.status === 'blocked' ? 'blocks tools, so open it and click your Grab button' : 'did not load. Try your Grab button'}. The rest runs by itself after that.` : 'Add the supplier listing. Your page can only say what the supplier says.'); }
     const rs = p.research || {}, note = (k: string, why?: string) => db.from('products').update({ research: { ...rs, [k]: why || 'It did not finish.', ...(k === 'search_failed' ? { searched_at: new Date().toISOString() } : {}) } }).eq('id', p.id);
     if (!p.page && isOn(settings, 'b_search') && !rs.searched_at) return startJob(p.id, 'find', (step) => searchRivals(p.id, step), async (ok, why) => { if (!ok) await note('search_failed', why); await go(); });
-    if (!rs.judged_at && !rs.judge_failed && p.facts?.length) return startJob(p.id, 'judge', (step) => judgeProduct(p.id, step), async (ok, why) => { if (!ok) await note('judge_failed', why); await go(); });
     if (!assets.some((a) => a.selected && a.kind === 'image')) {
       if (!assets.some((a) => a.origin !== 'competitor' && a.kind === 'image')) return stop('No supplier photos found. Add your own on the Photos tab.');
       return startJob(p.id, 'check_images', async (step) => { if (!(await checkPhotos(p.id, step, true))) throw new Error('No clean photos found. Pick some on the Photos tab.'); }, then);
     }
+    if (!rs.judged_at && !rs.judge_failed && p.facts?.length) return startJob(p.id, 'judge', (step) => judgeProduct(p.id, step), async (ok, why) => { if (!ok) await note('judge_failed', why); await go(); });
     if (p.price_1 === null) { const best: any = suggestPrices(p, settings, lowestRival(p, src)); if (best) { for (const q of [2, 3]) if (p['compare_' + q] === null) best['compare_' + q] = packOld(best.price_1, q, best['price_' + q]); must(await db.from('products').update(best).eq('id', p.id).select('id')); } }
     if (!p.page) return startJob(p.id, 'write', (step) => writePage(p.id, step), then);
     if (isOn(settings, 'b_score') && !p.page.score?.done && !(p.page.score?.fails >= 2)) return startJob(p.id, 'polish', (step) => polishPage(p.id, step), async (ok, why) => { if (ok) return go(); console.error('polish', why); const { data } = await db.from('products').select('page').eq('id', p.id).single(); const s = data?.page?.score || {}; await db.from('products').update({ page: { ...data?.page, score: { ...s, fails: (s.fails || 0) + 1, ...(s.fails ? { done: true, failed: why } : {}) } } }).eq('id', p.id); await go(); });

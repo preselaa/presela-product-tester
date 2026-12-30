@@ -51,7 +51,7 @@ export function verdict(p, s = null) {
     title: result === 'Pass' ? 'Yes. It fits your rules, so test it' : result === 'Fail' ? `No. It fails ${bad.length} must-have${bad.length > 1 ? 's' : ''}` : `${open.length} must-have${open.length > 1 ? 's' : ''} still need${open.length > 1 ? '' : 's'} an answer` };
 }
 /** The cheapest competitor price, only from stores that sell the same thing. */
-export const lowestRival = (p, sources) => { const no = new Set((p.research?.rivals || []).filter((r) => r.same === false).map((r) => r.source_id)), l = sources.filter((x) => x.kind === 'competitor' && !no.has(x.id)).map((x) => Number(x.found?.price)).filter((x) => x > 0); return l.length ? Math.min(...l) : null; };
+export const lowestRival = (p, sources) => { const no = new Set((p.research?.rivals || []).filter((r) => r.same === false).map((r) => r.source_id)), l = sources.filter((x) => x.kind === 'competitor' && !no.has(x.id) && !x.found?.sold_out).map((x) => Number(x.found?.price)).filter((x) => x > 0); return l.length ? Math.min(...l) : null; };
 /** Two links to the same product, even when one has tracking bits or another country's address. */
 export function sameLink(a, b) {
   try { const x = new URL(a), y = new URL(b), site = (u) => u.hostname.replace(/^www\./, '').split('.').slice(-2)[0], id = (u) => (u.pathname.match(/\d{9,}/) || (u.searchParams.get('id') || '').match(/^\d{6,}$/) || [])[0], p = (u) => u.pathname.replace(/\/$/, '');

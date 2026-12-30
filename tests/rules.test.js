@@ -155,3 +155,7 @@ test('the Grab bookmark still works once it is squeezed onto one line', async ()
   assert.ok(src.startsWith('javascript:') && !src.includes('\n')); assert.doesNotThrow(() => new Function(src.slice(11)));
   const re = new RegExp(src.match(/if \(\/(.+?)\/i\.test/)[1], 'i'); assert.ok(!re.test('image-view-v2--previewWrap--x') && re.test('product-reviews') && re.test('review-list'));
 });
+test('a competitor that is sold out or discontinued never sets our price', async () => {
+  const { lowestRival } = await import('../supabase/functions/api/calc.js'), r = (id, price, sold_out) => ({ id, kind: 'competitor', found: { price, sold_out } });
+  assert.equal(lowestRival({}, [r('a', 12.95, true), r('b', 24.95, false)]), 24.95); assert.equal(lowestRival({}, [r('a', 12.95, true)]), null);
+});

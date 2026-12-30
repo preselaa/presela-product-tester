@@ -96,7 +96,7 @@ export const GROUPS = [
     ['a_static', `A photo ad shows a real moment, not only the product. Keep it simple with lots of empty space. Never a list with checkmarks.`],
     ['a_video', `Plan each video shot by shot. Say exactly what we see, what we hear and the words someone says. The first shot shows the problem within 2 seconds.`]]],
   ['How the page is built', 'build', [
-    ['b_search', `Search the web for stores that sell the same thing, and read their pages`, 'Costs about 6 cents a product. Off: it only uses the links you add.'],
+    ['b_search', `Search the web for stores that sell the same thing, and read their pages`, 'Costs about 7 cents a product. Off: it only uses the links you add.'],
     ['b_ads', `Write ad ideas after the page is done`, 'Costs about 4 cents a product. Off: you can still press the button on the Ads tab.'],
     ['b_plan', `Study the competitors and plan the page before writing it`, 'Off: cheaper, but the page is weaker.'],
     ['b_score', `Score every page out of 100 before it can go live, and rewrite the weak parts when it scores too low`, 'It rewrites up to 2 times and keeps the best one. The score is about the words. It does not predict sales.'],
