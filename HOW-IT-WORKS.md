@@ -277,3 +277,16 @@ AliExpress, Temu and Kalodata block servers. Grab is a bookmark that reads the p
 - **Sold-out competitors** (`found.sold_out`) never set our price.
 - **Hiccups.** `ask` in `claude.js` tries again by itself when Claude is busy, sends a broken answer, or runs out of room (with more room).
 - **Same name twice.** A second product with the same name gets the first 4 letters of its id on its link.
+
+## Custom design for every page (Dec 30)
+
+- **What it does.** After the page is written, Claude looks at the photos and designs the part under the buy box for that one product (`designPage` in `index.ts`, `design.js`, `PROMPTS.design`). It costs about 6 to 7 cents. It runs by itself on every new Universal Pro page.
+- **Color.** It picks one color for the product, or keeps the Presela blue when that fits best. Buttons, logo, top bar, footer and cart follow that color on this page only. A color you pick yourself always wins. "Let Claude pick" gives it back.
+- **Heading style.** One of five: loud, tough, wide, clean or warm.
+- **Sections.** It chooses 4 to 8 from 14 kinds: moving strip, fact row, old way fails, giant number, one-point photo, photo with words on it, steps, places to use it, tabs, tap checklist, two moments, what's in the box, offer with a clock, and the two-choices ending. More facts and photos means more sections. A section that is missing what it needs is left out. A giant number is only used when that number is in the product facts.
+- **Clock.** The offer section counts down to midnight. That is the real cutoff for the delivery date shown.
+- **Benefits.** 3 under the product name, or 4 when the fourth is just as strong. Never more than 4 show.
+- **Changing it.** Page > Sections and design. Edit any word, swap photos, move or remove sections, type what to change, or make a whole new design. Undo and History cover it.
+- **Rules.** "How the page looks" and "Sections it can pick from" on the Rules page. Turn a section kind off and it is never used.
+- **Photos.** Printed supplier words are cropped off when the product still fits in the picture.
+- **Where it lives in the template.** `pt_design_1`, `pt_design_2` and so on, plus `pt_design_js`. The styles (`px-look`) go in the first custom code block that is not the review spot, because the page removes that spot. Photos use `file_url` with `&width=`. The older `file_img_url` shows "No image" for .webp files.
