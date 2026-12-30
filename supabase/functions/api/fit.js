@@ -61,7 +61,7 @@ export function makeFit(look, { units, gone }, answer, pics) {
 }
 
 /** Puts the saved changes on a freshly copied template. If your template changed since, that part is left out instead of showing old words. */
-export function applyFit(t, fit, { images, title }) {
+export function applyFit(t, fit, { images, title, icons = [] }) {
   const cut = (path) => { const k = path.at(-1), up = get(t, path.slice(0, -2)), box = path.length === 2 ? t.sections : up?.blocks; if (!box?.[k]) return; delete box[k]; if (path.length === 2) t.order = t.order.filter((x) => x !== k); else if (up.block_order) up.block_order = up.block_order.filter((x) => x !== k); };
   const stale = new Set(), partOf = (at) => at.slice(0, at.lastIndexOf('settings')), html = new Map();
   for (const x of fit.texts) { const o = get(t, x.at.slice(0, -1)), k = x.at.at(-1); if (!o) continue;
@@ -73,6 +73,9 @@ export function applyFit(t, fit, { images, title }) {
   for (const { o, k, by } of spots.values()) { let i = 0; o[k] = o[k].replace(IMG, (m) => { const f = by[i++]; return f ? m.replace(/\s(?:src|srcset|sizes|alt|data-src)=("[^"]*"|'[^']*')/gi, '').replace(/^<img/i, `<img src="{{ '${f}' | file_img_url: '1200x' }}" alt="${esc(title)}"`) : m; }); }
   for (const d of fit.drop) cut(d.path); for (const p of stale) { const path = JSON.parse(p); if (!/^(buy-buttons|presela-product-dropdowns|presela-product-faq|presela-compare)$/.test(get(t, path)?.type)) cut(path); }
   for (const k of [...t.order]) { const s = t.sections[k]; if (fit.drop.some((d) => d.path.length > 2 && d.path[1] === k) && s.type !== 'product-information' && s.block_order && !s.block_order.length) cut(['sections', k]); }
+  // Small drawings built into the old design, like paw prints. They turn into a plain check mark, unless this page picked that icon itself.
+  const odd = ['paw', 'cat', 'dog', 'bone', 'fish', 'feather', 'tooth', 'cow', 'power-off'].filter((x) => !icons.includes(x)); t.sections.pt_fit = { type: 'custom-liquid', name: 'Plain icons', settings: { custom_liquid: `<style>${odd.map((x) => `i.fa-${x}::before`).join(',')}{content:"\\f00c"!important}.shopify-section:has(>style:only-child){display:none}</style>` } }; t.order.push('pt_fit');
+  for (const at of new Set([...fit.texts, ...fit.photos].map((x) => JSON.stringify(partOf(x.at))))) { const o = get(t, JSON.parse(at))?.settings; for (const k of Object.keys(o || {})) if (o[k] === true && /wave|sound|paw/i.test(k)) o[k] = false; }
   // The template's own story already shows the photos, so ours would only repeat them.
   if (new Set(fit.photos.map((x) => x.at[1])).size && fit.photos.length >= 3) for (const k of [...t.order]) if (/^pt_story_\d+$/.test(k)) cut(['sections', k]);
   return t;

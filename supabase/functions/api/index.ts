@@ -142,13 +142,13 @@ async function readKalodata(source: any, x: any, step: Step) {
 async function checkPhotos(product_id: string, step: Step, pick: boolean) {
   let q = db.from('assets').select('*').eq('product_id', product_id).eq('kind', 'image').eq('checked', false); if (pick) q = q.neq('origin', 'competitor');
   const st: any = must(await db.from('settings').select('*').single());
-  const all: any[] = must(await q.order('selected', { ascending: false }).order('sort').limit(pick ? 18 : 30)), good: any[] = [], printed: any[] = [];
+  const all: any[] = must(await q.order('selected', { ascending: false }).order('sort').limit(pick ? 18 : 30)), good: any[] = [], printed: any[] = [], spare: any[] = [];
   for (let i = 0; i < all.length; i += 6) {
     await step(`${pick ? 'Choosing the best photos' : 'Checking photos'}: ${Math.min(i + 6, all.length)} of ${all.length}`, 5 + Math.round(90 * i / all.length));
     const ok = (await Promise.all(all.slice(i, i + 6).map(async (a) => { try { const b = await bytesOf(a, 5e6), t = imageType(b); return t ? { a, part: { type: 'image', source: { type: 'base64', media_type: t, data: b64(b) } } } : null; } catch { return null; } }))).filter(Boolean) as any[]; if (!ok.length) continue;
-    const r = await ask(db, { product: product_id, purpose: 'Check photos', model: HAIKU, system: PROMPTS.images(st), maxTokens: 5000, schema: obj({ photos: list(obj({ number: int, shows: str, other_brand: bool, customer_photo: bool, reason: str, use: { type: 'string', enum: ['main', 'in_use', 'detail', 'skip'] }, printed: list(obj({ fact: str, quote: str })) })) }),
+    const r = await ask(db, { product: product_id, purpose: 'Check photos', model: HAIKU, system: PROMPTS.images(st), maxTokens: 5000, schema: obj({ photos: list(obj({ number: int, shows: str, other_brand: bool, customer_photo: bool, bad_words: bool, reason: str, use: { type: 'string', enum: ['main', 'in_use', 'detail', 'skip'] }, printed: list(obj({ fact: str, quote: str })) })) }),
       content: [...ok.flatMap((o, k) => [{ type: 'text', text: `Photo ${k + 1}:` }, o.part]), { type: 'text', text: `Check all ${ok.length} photos.` }] });
-    for (const p of r.photos) { const o = ok[p.number - 1]; if (!o) continue; if (!isOn(st, 'p_brand')) p.other_brand = false; if (!isOn(st, 'p_customer')) p.customer_photo = false; const flagged = p.other_brand || p.customer_photo; if (o.a.origin === 'supplier' && !p.customer_photo) printed.push(...(p.printed || [])); if (!flagged && p.use !== 'skip') good.push({ id: o.a.id, use: p.use, part: o.part });
+    for (const p of r.photos) { const o = ok[p.number - 1]; if (!o) continue; if (!isOn(st, 'p_brand')) p.other_brand = false; if (!isOn(st, 'p_customer')) p.customer_photo = false; const flagged = p.other_brand || p.customer_photo; if (o.a.origin === 'supplier' && !p.customer_photo) printed.push(...(p.printed || [])); if (!flagged && p.use !== 'skip') (p.bad_words ? spare : good).push({ id: o.a.id, use: p.use, part: o.part });
       await db.from('assets').update({ checked: true, shows: p.shows.slice(0, 300), alt: o.a.alt || p.shows.slice(0, 200), flagged, flag_reason: flagged ? (p.customer_photo ? 'Looks like a customer photo. ' : '') + p.reason.slice(0, 200) : null, ...(p.customer_photo ? { selected: false } : {}) }).eq('id', o.a.id); }
   }
   if (printed.length) { // suppliers print the size, the box contents and the setup steps on their photos, not in the text
@@ -157,6 +157,7 @@ async function checkPhotos(product_id: string, step: Step, pick: boolean) {
     if (more.length) must(await db.from('products').update({ facts: [...have, ...more] }).eq('id', product_id).select('id'));
   }
   if (!pick) return all.length;
+  if (good.length < 3) good.push(...spare.slice(0, 3 - good.length)); // photos with clumsy words on them are only used when there is nearly nothing else
   const of = (u: string) => good.filter((g) => g.use === u), main = of('main'); let order = [...main.slice(0, 1), ...of('in_use'), ...main.slice(1), ...of('detail')].slice(0, 10);
   if (order.length > 1) try { // one look at all of them side by side: suppliers list the same photo twice, once in the gallery and once in the description
     await step('Leaving out photos that repeat', 95);

@@ -171,7 +171,7 @@ test('a template made for another product keeps its design and loses that produc
   assert.ok(!parts.units.some((u) => u.texts.some((x) => /12 times/.test(x.was)))); assert.deepEqual(parts.gone.map((x) => x[1]), ['reviews', 'hard']);
   const fit = makeFit('cat', parts, { parts: [{ number: n('bored'), action: 'remove', texts: [], photos: [] }, { number: n('Cats love'), action: 'rewrite', texts: [{ number: 1, text: 'Hands <b>love</b> it' }, { number: 2, text: 'Jars & lids' }], photos: [1] }, { number: n('Toy mouse'), action: 'rewrite', texts: [{ number: 1, text: 'Old towel' }, { number: 2, text: 'Towel | Slips\nGrip | Lost' }], photos: [1] }] }, [{ id: 'p1' }]);
   const out = applyFit(t(), fit, { images: { p1: 'jar.jpg' }, title: 'Jar opener' }), txt = JSON.stringify(out);
-  assert.ok(!/cat is bored|Cats love|chase|Toy mouse|My cat|Pick a speed|cat\.jpg/.test(txt)); assert.ok(/12 times/.test(txt) && /Hands love it/.test(txt) && /Jars &amp; lids/.test(txt) && /shop_images\/jar\.jpg/.test(txt)); assert.deepEqual(out.order, ['main', 'story', 'seen', 'pt_story_1']);
+  assert.ok(!/cat is bored|Cats love|chase|Toy mouse|My cat|Pick a speed|cat\.jpg/.test(txt)); assert.ok(/12 times/.test(txt) && /Hands love it/.test(txt) && /Jars &amp; lids/.test(txt) && /shop_images\/jar\.jpg/.test(txt)); assert.deepEqual(out.order, ['main', 'story', 'seen', 'pt_story_1', 'pt_fit']);
   const moved = t(); moved.sections.story.settings.custom_liquid = '<h2>New cat words</h2>'; assert.ok(!JSON.stringify(applyFit(moved, fit, { images: { p1: 'jar.jpg' }, title: 'x' })).includes('New cat words'));
   assert.equal(needsFit({}, 'universal-pro'), false); assert.equal(needsFit({}, 'cat'), true); assert.equal(needsFit({ fit }, 'cat'), false);
 });

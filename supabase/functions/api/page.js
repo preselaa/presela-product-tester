@@ -201,7 +201,7 @@ export const shopImage = (name) => (name ? `shopify://shop_images/${name}` : '')
 /** Can the full copy be used? Templates without your Universal Pro parts get their own page plus simple sections under it. */
 const isPresela = (t) => { const info = Object.values(t.sections?.main?.blocks || {}).find((b) => b.type === '_product-details'); return !!info && ['buy-buttons'].every((k) => Object.values(info.blocks || {}).some((b) => b.type === k)); };
 export function buildTemplate(base, opts) {
-  const t = build(base, opts), key = lookFor(opts.look)?.base, fit = opts.page?.fit; if (key && needsFit({}, key)) { if (fit?.look === key) applyFit(t, fit, { images: opts.images || {}, title: clean(opts.page.title) }); cutPrices(t); }
+  const t = build(base, opts), key = lookFor(opts.look)?.base, fit = opts.page?.fit; if (key && needsFit({}, key)) { if (fit?.look === key) applyFit(t, fit, { images: opts.images || {}, title: clean(opts.page.title), icons: (opts.page.benefits || []).map((b) => b.icon) }); cutPrices(t); }
   if (opts.rev) stamp(t, opts.rev); return t;
 }
 /** A hidden note with the version, so the tool can tell for sure which version Shopify is showing. */
