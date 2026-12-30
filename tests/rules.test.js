@@ -150,3 +150,8 @@ test('saving: old saves never beat new ones, failures keep your words, undo work
   db.page.b = 'other tab'; db.rev++; s.change('p', { page: { a: '3', b: 'y' } }); assert.ok(await s.flush()); assert.deepEqual(db.page, { a: '3', b: 'other tab' });
   fail = 1; s.change('p', { page: { a: 'lost?', b: 'other tab' } }); assert.equal(await s.flush(), false); assert.match(s.state().error, /internet/); assert.equal(db.page.a, '3'); const later = mk().loaded(structuredClone(db)); assert.ok(later.back); assert.equal(later.product.page.a, 'lost?'); assert.ok(await s.flush()); assert.equal(db.page.a, 'lost?'); assert.deepEqual(box, {});
   s.undo('p'); await s.flush(); assert.equal(db.page.a, '3'); });
+test('the Grab bookmark still works once it is squeezed onto one line', async () => {
+  const { grabSource } = await import('../web/grab.js'); const src = grabSource('https://x.io/a/');
+  assert.ok(src.startsWith('javascript:') && !src.includes('\n')); assert.doesNotThrow(() => new Function(src.slice(11)));
+  const re = new RegExp(src.match(/if \(\/(.+?)\/i\.test/)[1], 'i'); assert.ok(!re.test('image-view-v2--previewWrap--x') && re.test('product-reviews') && re.test('review-list'));
+});
