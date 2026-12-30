@@ -120,7 +120,8 @@ async function readSource(source: any, x: any, step: Step) {
       if (found.blocked) { await db.from('sources').update({ status: 'blocked', message: found.why }).eq('id', source.id); throw new Error(`${source.domain} blocked the tool. Open the page and click your Grab button.`); }
     }
     await saveFound(source, found, step);
-  } catch (e) { await db.from('sources').update({ status: 'error', message: String((e as Error).message).slice(0, 300) }).eq('id', source.id).eq('status', 'reading'); throw e; }
+  } catch (err) { let e = err as Error; if (/error sending request|client error|http2|connection|dns|timed? ?out|aborted/i.test(e.message)) { e = new Error(`${source.domain || 'That page'} did not load. Open it and click your Grab button.`); if (source.method === 'found') { await db.from('sources').delete().eq('id', source.id); return; } }
+    await db.from('sources').update({ status: 'error', message: String(e.message).slice(0, 300) }).eq('id', source.id).eq('status', 'reading'); throw e; }
 }
 
 async function readKalodata(source: any, x: any, step: Step) {
@@ -186,13 +187,13 @@ async function writePage(product_id: string, step: Step, change = '', score: any
   let plan = change ? old?.plan : null;
   if (!plan && isOn(c.settings, 'b_plan')) {
     await step(ideas.length ? 'Studying your competitors' : 'Finding the best way to sell it', 10);
-    plan = await ask(db, { product: product_id, purpose: 'Plan page', model: SONNET, system: PROMPTS.plan(c.settings), maxTokens: 3000,
+    plan = await ask(db, { product: product_id, purpose: 'Plan page', model: SONNET, system: PROMPTS.plan(c.settings), maxTokens: 7000,
       schema: obj({ buyer: str, main_reason: str, before: str, after: str, rival_points: list(obj({ theirs: str, ours: str })), gaps: list(str), doubts: list(str), angle: str, hooks: list(str), best_hook: str, order: list(str), sections: int, rows: int, faqs: int }),
       content: `Product: ${c.product.name}\n${who}\n\nOWNER'S RULES:\n${c.settings.page_rules || 'none'}\n\nOWNER'S NOTES:\n${c.product.page_notes || 'none'}\n\nFACTS:\n<page>${factText(c.product)}</page>\n\nCOMPETITOR PAGES:\n${ideas.slice(0, 3).map((x, i) => `Competitor ${i + 1}:\n<page>${tag(String(x.raw_text || '')).slice(0, 7000)}</page>`).join('\n') || 'none'}\n\nRIVAL AD HOOKS:\n<page>${tag(hooks)}</page>\n\n${media}` });
     const cap = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(n) || lo)); plan = { ...plan, sections: cap(plan.sections, 3, 6), rows: cap(plan.rows, 6, 8), faqs: cap(plan.faqs, 4, 6), rival_points: plan.rival_points.slice(0, 5), hooks: plan.hooks.slice(0, 6), gaps: plan.gaps.slice(0, 6), doubts: plan.doubts.slice(0, 8), order: plan.order.slice(0, 8) };
   }
   await step(change ? 'Rewriting it' : 'Writing your page', 35);
-  const r = await ask(db, { product: product_id, purpose: change ? 'Change page' : 'Write page', model: SONNET, system: PROMPTS.write(c.settings), maxTokens: 7000,
+  const r = await ask(db, { product: product_id, purpose: change ? 'Change page' : 'Write page', model: SONNET, system: PROMPTS.write(c.settings), maxTokens: 12000,
     schema: obj({ title: str, hook: str, benefits: list(obj({ icon: { type: 'string', enum: ICONS }, text: str })), unit: str, units: str, description: str, bullets: list(obj({ bold: str, text: str })), pitch_2: str, pitch_3: str, compare: obj({ heading: str, theirs: str, rows: list(obj({ what: str, ours: str, theirs: str })) }), sections: list(obj({ heading: str, body: str, photo_number: int })), video_sections: list(obj({ heading: str, body: str, video_numbers: list(int) })), faqs: list(obj({ q: str, a: str })), seo_title: str, seo_description: str }),
     content: `Working name: ${c.product.name}\n${who}\n\nOWNER'S RULES (every page):\n${c.settings.page_rules || 'none'}\n\nOWNER'S NOTES (this page):\n${c.product.page_notes || 'none'}\n\nFACTS (the only things you may claim):\n<page>${factText(c.product)}</page>\n\nPLAN:\n${plan ? JSON.stringify(plan) : 'none, pick the best angle yourself'}\n\nIDEAS (buyer problems competitors talk about):\n<page>${probs.join('\n') || 'none'}</page>\n\nRIVAL AD HOOKS (beat these, never copy them):\n<page>${tag(hooks)}</page>\n\n${media}\n\nSTORE'S OWN PAGES (voice only):\n<page>${own || 'none'}</page>${change ? `\n\nCURRENT PAGE:\n<page>${JSON.stringify(now)}</page>\n\nCHANGE TO MAKE: ${change}` : ''}` });
   for (const k of Object.keys(r)) r[k] = JSON.parse(JSON.stringify(r[k]).replace(/\*\*/g, '')); // no stray bold marks

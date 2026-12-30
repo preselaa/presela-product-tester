@@ -16,7 +16,12 @@ export async function keyCheck() {
     return r.ok ? 'ok' : r.status === 401 ? 'Claude says this key is wrong. It may be cut off, turned off or deleted. Make a new one and paste the whole thing.' : r.status === 403 ? 'Claude says this key is not allowed to do this.' : 'ok'; } catch { return 'ok'; }
 }
 
-export async function ask(db, { product, purpose, model, system, content, schema, maxTokens = 4000 }) {
+const fail = (msg, again) => Object.assign(new Error(msg), { again });
+/** Asks once more by itself when Claude is busy, sends half an answer, or runs out of room (with more room). So one hiccup never stops a whole page. */
+export async function ask(db, job) {
+  let room = job.maxTokens || 4000; for (let tries = 0; ; tries++) try { return await askOnce(db, { ...job, maxTokens: room }); } catch (e) { if (!e.again || tries >= 2) throw e; console.error('trying again', job.purpose, e.message); if (e.again === 'room') room = Math.min(room * 3, 20000); else if (e.again === 'busy') await new Promise((r) => setTimeout(r, globalThis.ptQuick ? 1 : 6000 * (tries + 1))); }
+}
+async function askOnce(db, { product, purpose, model, system, content, schema, maxTokens = 4000 }) {
   const key = myKey(); if (!key) throw new Error('Your Claude key is missing in Supabase secrets.');
   const parts = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
   const guess = Math.ceil((system.length + JSON.stringify(schema).length + parts.reduce((a, p) => a + (p.text?.length || 0), 0)) / 2.5) + parts.filter((p) => p.type === 'image').length * 5000 + 500;
@@ -28,13 +33,13 @@ export async function ask(db, { product, purpose, model, system, content, schema
     body: JSON.stringify({ model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: parts }], output_config: { format: { type: 'json_schema', schema } } }) });
   if (!r.ok) {
     const e = await r.json().catch(() => ({})); await settle(0); console.error('claude', r.status, e?.error?.type, e?.error?.message);
-    throw new Error(r.status === 401 ? 'Claude did not accept your key. Check ANTHROPIC_API_KEY in Supabase.' : r.status === 429 || r.status >= 500 ? 'Claude is busy. Try again in a minute.' : /credit|billing/i.test(e?.error?.message || '') ? 'Your Claude account has no credits left.' : `Claude could not do this: ${String(e?.error?.message || r.status).slice(0, 200)}`);
+    throw fail(r.status === 401 ? 'Claude did not accept your key. Check ANTHROPIC_API_KEY in Supabase.' : r.status === 429 || r.status >= 500 ? 'Claude is busy. Try again in a minute.' : /credit|billing/i.test(e?.error?.message || '') ? 'Your Claude account has no credits left.' : `Claude could not do this: ${String(e?.error?.message || r.status).slice(0, 200)}`, (r.status === 429 || r.status >= 500) && 'busy');
   }
   const d = await r.json(), u = d.usage || {}, i = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0), o = u.output_tokens || 0;
   await settle(cost(model, i, o), i, o);
-  if (d.stop_reason === 'max_tokens') throw new Error('Claude ran out of room. Try again.');
+  if (d.stop_reason === 'max_tokens') throw fail('Claude ran out of room. Try again.', 'room');
   if (d.stop_reason === 'refusal') throw new Error('Claude would not write this one.');
-  try { return JSON.parse(d.content.filter((c) => c.type === 'text').map((c) => c.text).join('')); } catch { throw new Error('Claude sent a broken answer. Try again.'); }
+  try { return JSON.parse(d.content.filter((c) => c.type === 'text').map((c) => c.text).join('')); } catch { throw fail('Claude sent a broken answer. Try again.', 'broken'); }
 }
 /** Lets Claude search the web. Gives back its notes and every page the search really returned, so a link can never be made up. */
 export async function search(db, { product, purpose, system, content, uses = 4, blocked = [] }) {
