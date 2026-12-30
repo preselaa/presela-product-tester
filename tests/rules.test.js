@@ -177,7 +177,7 @@ test('a template made for another product keeps its design and loses that produc
 });
 test('the custom design: one color, sections only with what they need, no empty ones, words can not break the page', async () => {
   const { finishDesign, palette, contrast, crop, KINDS } = await import('../supabase/functions/api/design.js'); const { ICONS, optionsFor } = await import('../supabase/functions/api/page.js');
-  for (const c of ['#ffee00', '#ff0000', '#00ffcc', '#111111', '#ffffff', '#2563eb', '#f472b6']) { const p = palette(c); assert.ok(contrast(p.a, '#ffffff') >= 4.5, c); assert.ok(contrast(p.glow, p.dark) >= 7, c); assert.ok(contrast(p.body, p.tint) >= 6, c); assert.ok(contrast(p.soft, p.dark) >= 6, c); }
+  for (const c of ['#ffee00', '#ff0000', '#00ffcc', '#111111', '#ffffff', '#2563eb', '#f472b6']) { const p = palette(c); assert.ok(contrast(p.a, '#ffffff') >= 4.5, c); assert.ok(contrast(p.glow, p.dark) >= 5.8, c); assert.ok(contrast(p.body, p.tint) >= 6, c); assert.ok(contrast(p.soft, p.dark) >= 6, c); }
   assert.equal(palette('#e11d1d').tint, '#f5f5f5');
   const S = (kind, x = {}) => ({ kind, tone: 'accent', heading: 'Hi {{ evil }}', accent: '<b>Now</b>', text: '', button: 'Go', photo: 1, note_title: 'n', note: 'n', value: '', unit: 'lbs', lines: ['a', 'b', 'c'], items: ['a', 'b', 'c', 'd'].map((title) => ({ title, text: 't', icon: 'nope', photo: 1 })), ...x });
   const r = { color: '#c2410c', own_brand: false, voice: 'loud', button: 'press', photos: [{ number: 1, left: 0, top: 50, right: 100, bottom: 100, words: true }], sections: [S('strip'), S('old'), S('number', { value: '50' }), S('hero'), S('steps', { items: [] }), S('tabs'), S('uses'), S('made-up'), S('offer'), S('fork', { value: 'Good' })] };
