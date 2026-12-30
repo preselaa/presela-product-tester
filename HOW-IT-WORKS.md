@@ -50,6 +50,7 @@ Browser (GitHub Pages)
 - `claude.js`: the only place that calls Claude. Handles the spending cap.
 - `shopify.js`: Shopify login and queries.
 - `github.js`: saves template files to the theme repo.
+- `fit.js`: makes any template fit the new product. See "Any template" below.
 - `read.js`: opens web pages safely and pulls out text and photos.
 - `compete.js`: competitor search, criteria report and ad ideas.
 - `ads.js`: cleans up ad words and builds the photo ad prompts. Plain code.
@@ -258,3 +259,21 @@ AliExpress, Temu and Kalodata block servers. Grab is a bookmark that reads the p
 - **Draft first.** `checkPage` has 3 levels. `stop`: Shopify can't make the page without it. `later`: the draft is made, but it can't be published until fixed. `warn`: a note. Autopilot makes the draft before it plans the ads.
 - **Color.** Each page can also turn off coloring the logo, top bar, footer and cart (`page_options.chrome`). The color script never paints the same rule twice.
 - **Review spots.** Samples now say what a real review in that spot should cover, made from the buyer study (`guideSamples`). They are never written as a customer. Real reviews that answer a buying reason go first (`pickReviews(reviews, guide)`).
+
+## Any template, one link (Dec 30)
+
+- **One press.** On an AliExpress page, Grab first scrolls to the specs and the description so they load, then opens the tool. Pick the template on that screen and press "Build the page". The rest runs by itself and ends in a hidden Shopify draft.
+- **`fit.js`.** Only `universal-pro`, `valentine-hug` and the store's normal page have no other product's words in them. For every other template, `fitPage` (job `fit`, before the draft) does this:
+  1. `readSection` reads the section files. A section with another product's words or photos written into its code can't be reused.
+  2. `listParts` lists every part that is not ours. The store's own notices (Low Stock, sold out 12 times, flash sale, Trustpilot, review counts) are never touched. Another product's reviews and buyer photos always go.
+  3. Claude answers keep, rewrite or remove for each part (`PROMPTS.fit`). New words must come from the facts, and go through the same claim check.
+  4. `makeFit` saves the result in `page.fit`: `{ look, drop, texts, photos }`. `applyFit` puts it on a fresh copy every time the draft is built. If the template changed since, that part is left out, so old words never show.
+  5. When the template's own story uses three or more photos, our picture sections are left out so nothing repeats.
+  6. Another product's price on a button is cut off.
+  The words can be edited on the Page tab under "Template words". The original template is never changed.
+- **Facts from photos.** Suppliers print sizes, box contents and setup steps on photos. `checkPhotos` reads those as facts (`photo: true`). Photos are read before the criteria report.
+- **Photo order.** After the first check, Claude sees the good photos side by side, drops repeats and puts photos with printed words last (`PROMPTS.order`).
+- **One video** plays near the top only. It is not shown a second time.
+- **Sold-out competitors** (`found.sold_out`) never set our price.
+- **Hiccups.** `ask` in `claude.js` tries again by itself when Claude is busy, sends a broken answer, or runs out of room (with more room).
+- **Same name twice.** A second product with the same name gets the first 4 letters of its id on its link.
