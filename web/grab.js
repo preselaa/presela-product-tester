@@ -26,7 +26,7 @@ export const grabSource = (app) => `javascript:(${String(function (APP) {
     var d = { type: 'pt-grab', what: ads ? 'ads' : 'page', url: location.href.split('#')[0].split('?')[0] + (ads || /kalodata\.com$/.test(location.hostname) ? location.search : ''), title: document.title, text: text.slice(0, ads ? 390000 : 58000), images: pics.slice(0, 60), videos: vids.slice(0, 8) };
     try { navigator.clipboard.writeText(JSON.stringify(d)).catch(function () {}); } catch (e) {}
     var o = new URL(APP).origin, w = null;
-    window.addEventListener('message', function f(e) { if (e.origin === o && e.data === 'pt-ready' && w && e.source === w) { w.postMessage(d, o); window.removeEventListener('message', f); } });
+    window.addEventListener('message', function (e) { if (e.origin === o && e.data === 'pt-ready' && w && e.source === w) w.postMessage(d, o); });
     var go = function () { w = window.open(APP + '#/grab', '_blank'); return w; };
     if (!go()) { note.textContent = 'Click here to open the tester'; note.style.cursor = 'pointer'; note.onclick = function () { go(); note.remove(); }; document.body.append(note); }
   };
@@ -38,5 +38,5 @@ export const grabSource = (app) => `javascript:(${String(function (APP) {
     .then(function () { return wait(600); }).catch(function () {}).then(function () { window.scrollTo(0, y); note.remove(); read(); });
 }).replace(/\n\s*/g, ' ')})(${JSON.stringify(app)})`;
 export const readGrab = (d) => { try { if (typeof d === 'string') d = JSON.parse(d); } catch { return null; }
-  if (d?.type !== 'pt-grab' || typeof d.text !== 'string' || !/^https?:/.test(d.url || '')) return null; const l = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string').slice(0, 60) : []);
+  if (d?.type !== 'pt-grab' || typeof d.text !== 'string' || !/^https?:/.test(d.url || '')) return null; const l = (a) => (Array.isArray(a) ? [...new Set(a.filter((x) => typeof x === 'string'))].slice(0, 60) : []);
   return { what: d.what === 'ads' ? 'ads' : /^https:\/\/(www\.)?kalodata\.com\//.test(d.url) ? 'kalodata' : 'page', url: d.url, title: String(d.title || '').slice(0, 300), text: d.text.slice(0, 390000), images: l(d.images), videos: l(d.videos) }; };
