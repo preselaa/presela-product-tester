@@ -1,6 +1,7 @@
 // Presela Product Tester engine. Every request must come from the signed-in owner.
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { ask, keyCheck, HAIKU, SONNET, PROMPTS, obj, list, str, bool, int, maybe } from './claude.js';
+import { describeParts, listParts, makeFit, needsFit, readSection, sectionFiles } from './fit.js';
 import { adCopy, parseAdLibrary, kindOf, lowestRival, sameLink, packOld, suggestPrices, parseKalodata, fromKalodataApi } from './calc.js';
 import { ICONS, isGift, YEAR_ROUND, LOOKS, MARK, MARK_RE, optionsFor, emptySpots, hasOldSamples, typedReviews, fileFor, lookFor, holidayKeys, templateKeys, tryLook, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
 import { isOn, passMark, POINTS, totalScore } from './rules.js';
@@ -196,7 +197,7 @@ async function writePage(product_id: string, step: Step, change = '', score: any
     content: `Working name: ${c.product.name}\n${who}\n\nOWNER'S RULES (every page):\n${c.settings.page_rules || 'none'}\n\nOWNER'S NOTES (this page):\n${c.product.page_notes || 'none'}\n\nFACTS (the only things you may claim):\n<page>${factText(c.product)}</page>\n\nPLAN:\n${plan ? JSON.stringify(plan) : 'none, pick the best angle yourself'}\n\nIDEAS (buyer problems competitors talk about):\n<page>${probs.join('\n') || 'none'}</page>\n\nRIVAL AD HOOKS (beat these, never copy them):\n<page>${tag(hooks)}</page>\n\n${media}\n\nSTORE'S OWN PAGES (voice only):\n<page>${own || 'none'}</page>${change ? `\n\nCURRENT PAGE:\n<page>${JSON.stringify(now)}</page>\n\nCHANGE TO MAKE: ${change}` : ''}` });
   for (const k of Object.keys(r)) r[k] = JSON.parse(JSON.stringify(r[k]).replace(/\*\*/g, '')); // no stray bold marks
   let page: any = { title: r.title, hook: r.hook, benefits: r.benefits.slice(0, 6), bullets: r.bullets.slice(0, 7), pitch_2: r.pitch_2, pitch_3: r.pitch_3, compare: { ...r.compare, rows: r.compare.rows.slice(0, 8) }, unit: r.unit, units: r.units, description: r.description, seo_title: r.seo_title, seo_description: r.seo_description, accepted: old?.accepted || [],
-    sections: r.sections.slice(0, 6).map((s: any, i: number) => ({ heading: s.heading, body: s.body, asset_id: (pics[s.photo_number - 1] || pics[i % pics.length]).id })), faqs: r.faqs.slice(0, 6), videos: vids.length > 1 ? r.video_sections.map((v: any) => ({ heading: v.heading, body: v.body, ids: [...new Set(v.video_numbers)].map((k: any) => vids[k - 1]?.id).filter(Boolean).slice(0, 3) })).filter((v: any) => v.ids.length).slice(0, 6) : [], ...(plan ? { plan } : {}) };
+    sections: r.sections.slice(0, 6).map((s: any, i: number) => ({ heading: s.heading, body: s.body, asset_id: (pics[s.photo_number - 1] || pics[i % pics.length]).id })), faqs: r.faqs.slice(0, 6), ...(old?.fit ? { fit: old.fit } : {}), videos: vids.length > 1 ? r.video_sections.map((v: any) => ({ heading: v.heading, body: v.body, ids: [...new Set(v.video_numbers)].map((k: any) => vids[k - 1]?.id).filter(Boolean).slice(0, 3) })).filter((v: any) => v.ids.length).slice(0, 6) : [], ...(plan ? { plan } : {}) };
   await step('Checking every claim and fixing the ones that go too far', 70);
   page = await fixClaims(c.product, page, c.settings, change && score?.once ? change : ''); if (score) page.score = score;
   must(await db.from('products').update({ page, page_checks: checkPage(page, c), status: ['draft', 'live'].includes(c.product.status) ? c.product.status : 'building' }).eq('id', product_id).select('id'));
@@ -287,7 +288,23 @@ async function pickUpsells(product_id: string, step: Step) {
   must(await db.from('products').update({ upsells: r.picks.map((k: any) => ({ ...all[k.number - 1], why: k.why.slice(0, 200) })).filter((x: any) => x.id).slice(0, 3) }).eq('id', p.id).select('id'));
 }
 
+/** Only for templates that were made for another product. Rewrites that product's parts for this one, and leaves out the ones that can't be used. */
+async function fitPage(product_id: string, step: Step) {
+  const c = await context(product_id), p = c.product, look = lookFor(p.template_base); if (!look?.base || !needsFit(p.page, look.base)) return;
+  await step(`Making the ${look.name} design fit this product`, 6);
+  const file = fileFor(look.base), raw = (await shop.themeFiles([file]))[file]; if (!raw) throw new Error(`Could not find ${look.name} in your live theme.`);
+  const pics = c.assets.filter((a) => a.selected && a.kind === 'image'), built = buildTemplate(JSON.parse(stripHeader(raw)), { look: p.template_base, page: { ...p.page, fit: undefined }, settings: c.settings, reviews: [], images: Object.fromEntries(pics.map((a) => [a.id, 'x.jpg'])), options: { ...optionsFor(c.settings, p), color: 'blue' }, samples: [] });
+  const types = sectionFiles(built), src: any = {}; for (let i = 0; i < types.length; i += 5) Object.assign(src, await shop.themeFiles(types.slice(i, i + 5).map((x: string) => `sections/${x}.liquid`)));
+  const read = Object.fromEntries(types.filter((x: string) => src[`sections/${x}.liquid`]).map((x: string) => [x, readSection(src[`sections/${x}.liquid`])])), parts = listParts(built, read), tag = (t: string) => String(t).replace(/<\/?page>/gi, '');
+  let answer: any = { parts: [] };
+  if (parts.units.length) answer = await ask(db, { product: p.id, purpose: 'Fit the template', model: SONNET, system: PROMPTS.fit(c.settings), maxTokens: 12000, schema: obj({ parts: list(obj({ number: int, action: { type: 'string', enum: ['keep', 'rewrite', 'remove'] }, texts: list(obj({ number: int, text: str })), photos: list(int) })) }),
+    content: `NEW PRODUCT: ${p.page.title}\nWHO BUYS: ${isGift(p) ? 'someone buying a gift' : 'someone buying it for themselves'}. ${p.page.plan?.buyer || ''}\nSTORE: ships within ${c.settings.ship_hours} hours, delivery takes ${c.settings.delivery_min} to ${c.settings.delivery_max} days, 30 days to send it back for a refund.\n\nFACTS:\n<page>${tag(factText(p))}</page>\n\nPHOTOS:\n${pics.map((a, i) => `${i + 1}. ${a.shows || a.alt || 'product photo'}`).join('\n')}\n\nOUR PAGE:\n<page>${tag(pageTexts({ ...p.page, fit: undefined }).map(([w, t]: any) => `[${w}] ${t}`).join('\n'))}</page>\n\nPARTS:\n<page>${tag(describeParts(parts.units))}</page>` });
+  await step('Checking the new words', 60); let page: any = { ...p.page, fit: makeFit(look.base, parts, answer, pics) }; page = await fixClaims(p, page, c.settings); if (page.score?.key && !page.score.stale) page.score = { ...page.score, key: await scoreKey(page) };
+  must(await db.from('products').update({ page }).eq('id', p.id).select('id'));
+}
+
 async function makeDraft(product_id: string, step: Step) {
+  await fitPage(product_id, step);
   await step('Checking your page', 4); const c = await context(product_id), p = c.product; if (!p.page) throw new Error('Write the page first.');
   const page = await verify(p, p.page).catch((e) => { console.error('claims not checked', e.message); return { ...p.page, checked_key: null }; }), checks = checkPage(page, c), stops = checks.filter((x: any) => x.level === 'stop' || (p.status === 'live' && x.level === 'later'));
   must(await db.from('products').update({ page, page_checks: checks }).eq('id', p.id).select('id'));
@@ -396,6 +413,7 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     if (isOn(settings, 'b_score') && !p.page.score?.done && !(p.page.score?.fails >= 2)) return startJob(p.id, 'polish', (step) => polishPage(p.id, step), async (ok, why) => { if (ok) return go(); console.error('polish', why); const { data } = await db.from('products').select('page').eq('id', p.id).single(); const s = data?.page?.score || {}; await db.from('products').update({ page: { ...data?.page, score: { ...s, fails: (s.fails || 0) + 1, ...(s.fails ? { done: true, failed: why } : {}) } } }).eq('id', p.id); await go(); });
     if (!p.upsells && Deno.env.get('SHOPIFY_CLIENT_ID') && Deno.env.get('SHOPIFY_CLIENT_SECRET')) return startJob(p.id, 'upsells', (step) => pickUpsells(p.id, step), async () => { await db.from('products').update({ upsells: [] }).eq('id', p.id).is('upsells', null); await go(); });
     if (!p.review_guide && optionsFor(settings, p).reviews === 'slots') return startJob(p.id, 'guide', () => studyBuyers(p.id), async (ok, why) => { if (!ok) await db.from('products').update({ review_guide: { failed: why } }).eq('id', p.id); await go(); });
+    if (needsFit(p.page, lookFor(p.template_base)?.base) && !rs.fit_failed) return startJob(p.id, 'fit', (step) => fitPage(p.id, step), async (ok, why) => { if (!ok) await note('fit_failed', why); await go(); });
     if (p.auto_draft && !p.shopify_product_id) {
       const page = p.page, stops = checkPage(page, { product: p, assets, settings, permissions }).filter((x: any) => x.level === 'stop'); if (stops.length) return stop(`Your page is ready, but fix this before the draft. ${stops[0].where}: ${stops[0].msg}`);
       return startJob(p.id, 'draft', (step) => makeDraft(p.id, step), async (ok, why) => { if (ok) return go(); await stop(why || 'The draft did not finish.'); });

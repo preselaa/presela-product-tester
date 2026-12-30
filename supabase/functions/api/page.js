@@ -2,6 +2,7 @@
 import { ends95, n } from './calc.js';
 import { isOn } from './rules.js';
 import { sampleSection } from './samples.js';
+import { applyFit, cutPrices, needsFit } from './fit.js';
 // Looks you can start from. The original templates are only ever read, never changed.
 export const LOOKS = { 'universal-pro': { name: 'Universal Pro', base: 'universal-pro', tags: [] }, valentine: { name: "Red gift template (Valentine's sale bar on top)", base: 'valentine-hug', tags: ['valentines'] },
   // Works on any Shopify theme: copies the store's normal product page and adds plain sections to it.
@@ -96,6 +97,7 @@ export function pageTexts(page) {
   (page.sections || []).forEach((s, i) => { out.push([`Picture section ${i + 1} title`, s.heading]); out.push([`Picture section ${i + 1}`, s.body]); });
   (page.videos || []).forEach((v, i) => { out.push([`Video section ${i + 1} title`, v.heading]); out.push([`Video section ${i + 1}`, v.body]); });
   (page.faqs || []).forEach((f, i) => { out.push([`Question ${i + 1}`, f.q]); out.push([`Answer ${i + 1}`, f.a]); });
+  (page.fit?.texts || []).forEach((x, i) => out.push([`Template words ${i + 1}`, x.now]));
   return out.filter(([, t]) => t && String(t).trim());
 }
 
@@ -198,7 +200,10 @@ export const shopImage = (name) => (name ? `shopify://shop_images/${name}` : '')
 /** Your template in, a full copy out for one product. Everything on it stays. Only the product's own parts are filled in. */
 /** Can the full copy be used? Templates without your Universal Pro parts get their own page plus simple sections under it. */
 const isPresela = (t) => { const info = Object.values(t.sections?.main?.blocks || {}).find((b) => b.type === '_product-details'); return !!info && ['buy-buttons'].every((k) => Object.values(info.blocks || {}).some((b) => b.type === k)); };
-export function buildTemplate(base, opts) { const t = build(base, opts); if (opts.rev) stamp(t, opts.rev); return t; }
+export function buildTemplate(base, opts) {
+  const t = build(base, opts), key = lookFor(opts.look)?.base, fit = opts.page?.fit; if (key && needsFit({}, key)) { if (fit?.look === key) applyFit(t, fit, { images: opts.images || {}, title: clean(opts.page.title) }); cutPrices(t); }
+  if (opts.rev) stamp(t, opts.rev); return t;
+}
 /** A hidden note with the version, so the tool can tell for sure which version Shopify is showing. */
 function stamp(t, rev) {
   const spots = [], walk = (o) => { if (o?.disabled) return; if (o?.type === 'custom-liquid' && typeof o.settings?.custom_liquid === 'string') spots.push(o); for (const k of o?.block_order || Object.keys(o?.blocks || {})) walk(o.blocks[k]); }; for (const k of t.order || []) walk(t.sections[k]);
@@ -263,7 +268,10 @@ function buildPresela(base, { page, settings, reviews, images, keepCount, option
   for (const k of [...t.order]) if (/^presela-valentine-/.test(S[k]?.type)) { t.order.splice(t.order.indexOf(k), 1); delete S[k]; }
   const css = t.order.indexOf('presela_story'); t.order.splice((css >= 0 ? css : t.order.indexOf('main')) + 1, 0, ...story);
 
-  const mine = (reviews || []).filter((r) => r.is_real).slice(0, 12), box = Object.values(S).flatMap((x) => Object.values(x.blocks || {})).find((b) => b.type === 'presela-customer-reviews');
+  const mine = (reviews || []).filter((r) => r.is_real).slice(0, 12), deep = (x) => Object.values(x.blocks || {}).flatMap((b) => [b, ...deep(b)]), box = Object.values(S).flatMap(deep).find((b) => b.type === 'presela-customer-reviews');
+  // Older templates have the short reviews typed into a custom block, and those are about another product. The real review block takes that spot.
+  if (options?.reviews === 'slots' && !Object.values(info.blocks).some((b) => b.type === 'presela-quick-reviews')) { const k = info.block_order.find((x) => /quick.?reviews/i.test(`${x} ${info.blocks[x].name || ''}`) && info.blocks[x].type === 'custom-liquid');
+    if (k) { const css = (info.blocks[k].settings.custom_liquid.match(/<style[\s\S]*?<\/style>/gi) || []).join(''); info.blocks.pt_quick_css = { ...block(css), name: 'Look of the photos' }; info.blocks[k] = { type: 'presela-quick-reviews', name: 'Quick reviews', settings: { use_product_reviews: false } }; info.block_order.splice(info.block_order.indexOf(k), 0, 'pt_quick_css'); } }
   if (options?.reviews === 'slots') placeReviews(info, box, reviews, typed, guide);
   else if (box && mine.length) { const ids = mine.map((r, i) => { const k = `pt_review_${i + 1}`; box.blocks[k] = { type: '_presela-review', settings: { rating: r.rating, show_title: false, title: '', text: paras(r.body), name: clean(r.name), verified: false, verified_label: '', date: clean(r.review_date) } }; return k; }); box.block_order = [...ids, ...box.block_order]; }
 

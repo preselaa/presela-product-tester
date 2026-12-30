@@ -159,3 +159,19 @@ test('a competitor that is sold out or discontinued never sets our price', async
   const { lowestRival } = await import('../supabase/functions/api/calc.js'), r = (id, price, sold_out) => ({ id, kind: 'competitor', found: { price, sold_out } });
   assert.equal(lowestRival({}, [r('a', 12.95, true), r('b', 24.95, false)]), 24.95); assert.equal(lowestRival({}, [r('a', 12.95, true)]), null);
 });
+test('a template made for another product keeps its design and loses that product', async () => {
+  const { listParts, makeFit, applyFit, readSection, needsFit } = await import('../supabase/functions/api/fit.js');
+  const t = () => ({ order: ['main', 'story', 'seen', 'reviews', 'hard', 'pt_story_1'], sections: {
+    main: { type: 'product-information', blocks: { d: { type: '_product-details', block_order: ['hook', 'stock'], blocks: { hook: { type: 'custom-liquid', settings: { custom_liquid: '<style>.a b{x:1}</style><h2>Your cat is bored</h2>' } }, stock: { type: 'custom-liquid', settings: { custom_liquid: '<p>WARNING: Low Stock Notice. Sold out 12 times.</p>' } } } } } },
+    story: { type: 'custom-liquid', settings: { custom_liquid: '<h2>Cats love it</h2><img src="cat.jpg" alt="cat"><p>They chase it</p>' } },
+    seen: { type: 'cat-story', block_order: ['x', 'y'], settings: {}, blocks: { x: { type: 'seen', settings: { heading: 'Toy mouse', rows: 'Mouse | Lost\nWand | Broken', image: 'shopify://shop_images/cat.jpg' } }, y: { type: 'speeds', settings: { heading: 'Pick a speed' } } } },
+    reviews: { type: 'cat-reviews', settings: { heading: 'My cat loves it' } }, hard: { type: 'cat-hard', settings: {} }, pt_story_1: { type: 'section', settings: {} } } });
+  const read = { 'cat-hard': readSection("<img src=\"{{ 'cat.jpg' | asset_url }}\">") }; assert.equal(read['cat-hard'].fixed, true);
+  const parts = listParts(t(), read), n = (w) => parts.units.findIndex((u) => u.texts.some((x) => String(x.was).includes(w))) + 1;
+  assert.ok(!parts.units.some((u) => u.texts.some((x) => /12 times/.test(x.was)))); assert.deepEqual(parts.gone.map((x) => x[1]), ['reviews', 'hard']);
+  const fit = makeFit('cat', parts, { parts: [{ number: n('bored'), action: 'remove', texts: [], photos: [] }, { number: n('Cats love'), action: 'rewrite', texts: [{ number: 1, text: 'Hands <b>love</b> it' }, { number: 2, text: 'Jars & lids' }], photos: [1] }, { number: n('Toy mouse'), action: 'rewrite', texts: [{ number: 1, text: 'Old towel' }, { number: 2, text: 'Towel | Slips\nGrip | Lost' }], photos: [1] }] }, [{ id: 'p1' }]);
+  const out = applyFit(t(), fit, { images: { p1: 'jar.jpg' }, title: 'Jar opener' }), txt = JSON.stringify(out);
+  assert.ok(!/cat is bored|Cats love|chase|Toy mouse|My cat|Pick a speed|cat\.jpg/.test(txt)); assert.ok(/12 times/.test(txt) && /Hands love it/.test(txt) && /Jars &amp; lids/.test(txt) && /shop_images\/jar\.jpg/.test(txt)); assert.deepEqual(out.order, ['main', 'story', 'seen', 'pt_story_1']);
+  const moved = t(); moved.sections.story.settings.custom_liquid = '<h2>New cat words</h2>'; assert.ok(!JSON.stringify(applyFit(moved, fit, { images: { p1: 'jar.jpg' }, title: 'x' })).includes('New cat words'));
+  assert.equal(needsFit({}, 'universal-pro'), false); assert.equal(needsFit({}, 'cat'), true); assert.equal(needsFit({ fit }, 'cat'), false);
+});

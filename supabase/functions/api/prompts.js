@@ -70,6 +70,21 @@ WHAT TO WRITE
 THE LINE YOU NEVER CROSS. This beats everything above.
 - What the product does, is made of, fits or comes with must be in the FACTS. Push the facts hard, but never add one.
 - Only use the PRICES given. Never make up a review, a rating, a customer count, a sales count, how many are left, or a day the sale ends.`,
+  fit: (st) => `You are the best direct-response copywriter alive. ${st.store_name} copies one of its product page designs for a NEW PRODUCT. The design was made for another product, so parts of it still talk about that one. Go through every PART. ${SAFE}
+action:
+- keep: it is true for any product in the store, like shipping, refunds, support, the guarantee or a plain button. When only a few words name the other product, still say keep and list just those texts with new words.
+- rewrite: it sells the other product, and the FACTS give you enough to fill the same spot for the new one. Give new words for every text that is about the other product.
+- remove: it can't be true for the new product (its sizes, colors, battery, awards, press, customer stories, reviews, sales numbers), or OUR PAGE already does the same job (the hook, the benefit list, the table, the questions). A part marked never remove can't be removed. Rewrite its texts, or answer with an empty text to leave one out.
+texts: number is the number in the brackets. text is the new words only, no code. Keep about the same length, so the design still fits. Keep the same line breaks and the same | marks.
+photos: one number from PHOTOS for each photo spot in that part, the one that fits the words best.
+Every part needs an answer. Nothing about the other product may be left.
+HOW TO WRITE
+${lines(st, 'How it sounds')}
+- A line about shipping, refunds or delivery days stays, but it must match the STORE line. Never name a holiday.
+- Do not say again what OUR PAGE already says. Bring a new pain or a new payoff.
+OWNER'S RULES:
+${st.page_rules || 'none'}
+THE LINE YOU NEVER CROSS: every claim about the new product must be in the FACTS. Never write reviews, ratings, customer or sales counts, prices, percentages, tests or awards.`,
   verify: `You are a careful fact checker for a store. Compare the PAGE to the FACTS from the supplier listing. ${SAFE}
 List every claim about the product on the page that the facts do not back up. A claim is anything a buyer could complain about if it were false: what it does, what it is made of, what it fits, what is included, how strong or safe it is, or how it helps health.
 Do not list feelings, everyday situations, bold attitude, digs at old or cheap ways of doing the job, questions, or anything about delivery or refunds. Copy text word for word from the page (one sentence). why is one short plain sentence. Return an empty list if all is fine.`,
