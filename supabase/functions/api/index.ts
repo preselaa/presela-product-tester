@@ -1,9 +1,10 @@
 // Presela Product Tester engine. Every request must come from the signed-in owner.
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { ask, keyCheck, HAIKU, SONNET, PROMPTS, obj, list, str, bool, int, maybe } from './claude.js';
+import { BUTTONS, finishDesign, KINDS, roomFor, VOICES } from './design.js';
 import { describeParts, listParts, makeFit, needsFit, readSection, sectionFiles } from './fit.js';
 import { adCopy, parseAdLibrary, kindOf, lowestRival, sameLink, packOld, suggestPrices, parseKalodata, fromKalodataApi } from './calc.js';
-import { ICONS, isGift, YEAR_ROUND, LOOKS, MARK, MARK_RE, optionsFor, emptySpots, hasOldSamples, typedReviews, fileFor, lookFor, holidayKeys, templateKeys, tryLook, buildTemplate, checkPage, pageTexts, productInput, slug, stripHeader } from './page.js';
+import { ICONS, isGift, YEAR_ROUND, LOOKS, MARK, MARK_RE, optionsFor, emptySpots, hasOldSamples, typedReviews, fileFor, lookFor, holidayKeys, templateKeys, tryLook, buildTemplate, checkPage, designable, pageTexts, productInput, slug, stripHeader } from './page.js';
 import { isOn, passMark, POINTS, totalScore } from './rules.js';
 import { guideSamples, isSample, samplesOf, samplesOn } from './samples.js';
 import { domainOf, get, readPage, safeUrl, tidyList, tidyVideos } from './read.js';
@@ -198,8 +199,8 @@ async function writePage(product_id: string, step: Step, change = '', score: any
     schema: obj({ title: str, hook: str, benefits: list(obj({ icon: { type: 'string', enum: ICONS }, text: str })), unit: str, units: str, description: str, bullets: list(obj({ bold: str, text: str })), pitch_2: str, pitch_3: str, compare: obj({ heading: str, theirs: str, rows: list(obj({ what: str, ours: str, theirs: str })) }), sections: list(obj({ heading: str, body: str, photo_number: int })), video_sections: list(obj({ heading: str, body: str, video_numbers: list(int) })), faqs: list(obj({ q: str, a: str })), seo_title: str, seo_description: str }),
     content: `Working name: ${c.product.name}\n${who}\n\nOWNER'S RULES (every page):\n${c.settings.page_rules || 'none'}\n\nOWNER'S NOTES (this page):\n${c.product.page_notes || 'none'}\n\nFACTS (the only things you may claim):\n<page>${factText(c.product)}</page>\n\nPLAN:\n${plan ? JSON.stringify(plan) : 'none, pick the best angle yourself'}\n\nIDEAS (buyer problems competitors talk about):\n<page>${probs.join('\n') || 'none'}</page>\n\nRIVAL AD HOOKS (beat these, never copy them):\n<page>${tag(hooks)}</page>\n\n${media}\n\nSTORE'S OWN PAGES (voice only):\n<page>${own || 'none'}</page>${change ? `\n\nCURRENT PAGE:\n<page>${JSON.stringify(now)}</page>\n\nCHANGE TO MAKE: ${change}` : ''}` });
   for (const k of Object.keys(r)) r[k] = JSON.parse(JSON.stringify(r[k]).replace(/\*\*/g, '')); // no stray bold marks
-  let page: any = { title: r.title, hook: r.hook, benefits: r.benefits.slice(0, 6), bullets: r.bullets.slice(0, 7), pitch_2: r.pitch_2, pitch_3: r.pitch_3, compare: { ...r.compare, rows: r.compare.rows.slice(0, 8) }, unit: r.unit, units: r.units, description: r.description, seo_title: r.seo_title, seo_description: r.seo_description, accepted: old?.accepted || [],
-    sections: r.sections.slice(0, 6).map((s: any, i: number) => ({ heading: s.heading, body: s.body, asset_id: (pics[s.photo_number - 1] || pics[i % pics.length]).id })), faqs: r.faqs.slice(0, 6), ...(old?.fit ? { fit: old.fit } : {}), videos: vids.length > 1 ? r.video_sections.map((v: any) => ({ heading: v.heading, body: v.body, ids: [...new Set(v.video_numbers)].map((k: any) => vids[k - 1]?.id).filter(Boolean).slice(0, 3) })).filter((v: any) => v.ids.length).slice(0, 6) : [], ...(plan ? { plan } : {}) };
+  let page: any = { title: r.title, hook: r.hook, benefits: r.benefits.slice(0, 4), bullets: r.bullets.slice(0, 7), pitch_2: r.pitch_2, pitch_3: r.pitch_3, compare: { ...r.compare, rows: r.compare.rows.slice(0, 8) }, unit: r.unit, units: r.units, description: r.description, seo_title: r.seo_title, seo_description: r.seo_description, accepted: old?.accepted || [],
+    sections: r.sections.slice(0, 6).map((s: any, i: number) => ({ heading: s.heading, body: s.body, asset_id: (pics[s.photo_number - 1] || pics[i % pics.length]).id })), faqs: r.faqs.slice(0, 6), ...(old?.fit ? { fit: old.fit } : {}), ...(change && old?.design ? { design: old.design } : { redesign: true }), videos: vids.length > 1 ? r.video_sections.map((v: any) => ({ heading: v.heading, body: v.body, ids: [...new Set(v.video_numbers)].map((k: any) => vids[k - 1]?.id).filter(Boolean).slice(0, 3) })).filter((v: any) => v.ids.length).slice(0, 6) : [], ...(plan ? { plan } : {}) };
   await step('Checking every claim and fixing the ones that go too far', 70);
   page = await fixClaims(c.product, page, c.settings, change && score?.once ? change : ''); if (score) page.score = score;
   must(await db.from('products').update({ page, page_checks: checkPage(page, c), status: ['draft', 'live'].includes(c.product.status) ? c.product.status : 'building' }).eq('id', product_id).select('id'));
@@ -258,7 +259,7 @@ async function writeAds(product_id: string, step: Step) {
 
 const PARTS_AI: Record<string, { what: string; schema: any; put: (page: any, r: any, i: number) => any }> = {
   hook: { what: 'the hook', schema: { hook: str }, put: (g, r) => ({ ...g, hook: r.hook }) },
-  benefits: { what: 'the benefits (the short lines with icons)', schema: { benefits: list(obj({ icon: { type: 'string', enum: ICONS }, text: str })) }, put: (g, r) => ({ ...g, benefits: r.benefits.slice(0, 6) }) },
+  benefits: { what: 'the benefits (the short lines with icons)', schema: { benefits: list(obj({ icon: { type: 'string', enum: ICONS }, text: str })) }, put: (g, r) => ({ ...g, benefits: r.benefits.slice(0, 4) }) },
   description: { what: 'the description and its bullets', schema: { description: str, bullets: list(obj({ bold: str, text: str })) }, put: (g, r) => ({ ...g, description: r.description, bullets: r.bullets.slice(0, 7) }) },
   compare: { what: 'the comparison table', schema: { compare: obj({ heading: str, theirs: str, rows: list(obj({ what: str, ours: str, theirs: str })) }) }, put: (g, r) => ({ ...g, compare: { ...r.compare, rows: r.compare.rows.slice(0, 8) } }) },
   section: { what: 'one picture section', schema: { heading: str, body: str }, put: (g, r, i) => ({ ...g, sections: g.sections.map((s: any, k: number) => (k === i ? { ...s, heading: r.heading, body: r.body } : s)) }) },
@@ -305,8 +306,33 @@ async function fitPage(product_id: string, step: Step) {
   must(await db.from('products').update({ page }).eq('id', p.id).select('id'));
 }
 
+/** Width and height from the first bytes of a photo. */
+function sizeOf(b: Uint8Array) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength); try {
+    if (b[0] === 0x89) return [v.getUint32(16), v.getUint32(20)]; if (b[0] === 0x47) return [v.getUint16(6, true), v.getUint16(8, true)];
+    if (b[0] === 0x52) { const k = String.fromCharCode(...b.slice(12, 16)); if (k === 'VP8X') return [1 + (b[24] | b[25] << 8 | b[26] << 16), 1 + (b[27] | b[28] << 8 | b[29] << 16)]; if (k === 'VP8 ') return [v.getUint16(26, true) & 0x3fff, v.getUint16(28, true) & 0x3fff]; const n = v.getUint32(21, true); return [(n & 0x3fff) + 1, ((n >> 14) & 0x3fff) + 1]; }
+    for (let i = 2; i < b.length - 9;) { if (b[i] !== 0xff) { i++; continue; } const m = b[i + 1]; if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return [v.getUint16(i + 7), v.getUint16(i + 5)]; i += 2 + v.getUint16(i + 2); }
+  } catch { /* treat it as square */ } return [1, 1];
+}
+const SECTION = obj({ kind: { type: 'string', enum: Object.keys(KINDS) }, tone: { type: 'string', enum: ['light', 'tint', 'dark', 'accent'] }, heading: str, accent: str, text: str, button: str, photo: int, note_title: str, note: str, value: str, unit: str, lines: list(str), items: list(obj({ title: str, text: str, icon: { type: 'string', enum: ICONS }, photo: int })) });
+/** Looks at the photos, picks the color and the heading style, and chooses and writes the sections. */
+async function designPage(product_id: string, step: Step, how = '') {
+  const c = await context(product_id), p = c.product; if (!p.page) throw new Error('Write the page first.'); if (!designable(p.template_base)) throw new Error('This template already has its own design.');
+  await step('Looking at your photos', 10);
+  const got = (await Promise.all(c.assets.filter((a) => a.selected && a.kind === 'image').slice(0, 7).map(async (a) => { try { const b = await bytesOf(a, 5e6), t = imageType(b); if (!t) return null; const [w, h] = sizeOf(b); return { id: a.id, shows: a.shows, ratio: w / h || 1, part: { type: 'image', source: { type: 'base64', media_type: t, data: b64(b) } } }; } catch { return null; } }))).filter(Boolean) as any[];
+  const facts = [...(p.facts || []).map((f: any) => f.fact), ...String(p.my_claims || '').split('\n').filter((x) => x.trim())], most = roomFor(facts.length, got.length), old = how ? p.page.design : null, tag = (t: string) => String(t).replace(/<\/?page>/gi, '');
+  await step('Designing the page', 30);
+  const r = await ask(db, { product: p.id, purpose: how ? 'Change the design' : 'Design page', model: SONNET, system: PROMPTS.design(c.settings, most), maxTokens: 14000,
+    schema: obj({ why: str, own_brand: bool, color: str, voice: { type: 'string', enum: Object.keys(VOICES) }, button: { type: 'string', enum: Object.keys(BUTTONS) }, photos: list(obj({ number: int, left: int, top: int, right: int, bottom: int, words: bool })), sections: list(SECTION) }),
+    content: [...got.flatMap((g, i) => [{ type: 'text', text: `Photo ${i + 1}: ${tag(g.shows || '')}` }, g.part]), { type: 'text', text: `PRODUCT: ${p.page.title}\nWHO BUYS: ${isGift(p) ? 'someone buying a gift for a person they love' : 'someone buying it for themselves'}. ${p.page.plan?.buyer || ''}\nOUR ANGLE: ${p.page.plan?.angle || 'none'}\n\nFACTS (the only things you may claim):\n<page>${tag(factText(p))}</page>\n\nDOUBTS TO KILL:\n${(p.page.plan?.doubts || []).join('\n') || 'none'}\n\nTHE REST OF THE PAGE (never repeat it):\n<page>${tag(pageTexts({ ...p.page, design: undefined, sections: [] }).map(([w, t]: any) => `[${w}] ${t}`).join('\n'))}</page>\n\nIDEAS FOR SECTIONS (you may use or beat these):\n<page>${tag((p.page.sections || []).map((s: any) => `${s.heading}. ${s.body}`).join('\n'))}</page>${old ? `\n\nTHE DESIGN NOW:\n<page>${tag(JSON.stringify({ color: old.accent, voice: old.voice, button: old.button, sections: old.sections.map(({ asset_id, ...s }: any) => ({ ...s, photo: got.findIndex((g) => g.id === asset_id) + 1 })) }))}</page>\n\nCHANGE FROM THE OWNER: ${how}\nKeep everything the change does not touch.` : ''}` }] });
+  const design = finishDesign(r, { photos: got, facts, icons: ICONS, on: (k: string) => isOn(c.settings, k) }); if (design.sections.length < 3) throw new Error('The design came back too thin. Try again.');
+  await step('Checking every claim', 75); const { redesign: _r, ...rest } = p.page; let page: any = await fixClaims(p, { ...rest, design }, c.settings, how); if (page.score?.key && !page.score.stale) page.score = { ...page.score, key: await scoreKey(page) };
+  must(await db.from('products').update({ page }).eq('id', p.id).select('id'));
+}
+const wantsDesign = (p: any, settings: any) => !!p.page && designable(p.template_base) && isOn(settings, 'b_design') && !p.page.design && (!p.shopify_product_id || p.page.redesign);
+
 async function makeDraft(product_id: string, step: Step) {
-  await fitPage(product_id, step);
+  await fitPage(product_id, step); { const c = await context(product_id); if (wantsDesign(c.product, c.settings)) await designPage(product_id, step).catch((e) => console.error('design', e.message)); }
   await step('Checking your page', 4); const c = await context(product_id), p = c.product; if (!p.page) throw new Error('Write the page first.');
   const page = await verify(p, p.page).catch((e) => { console.error('claims not checked', e.message); return { ...p.page, checked_key: null }; }), checks = checkPage(page, c), stops = checks.filter((x: any) => x.level === 'stop' || (p.status === 'live' && x.level === 'later'));
   must(await db.from('products').update({ page, page_checks: checks }).eq('id', p.id).select('id'));
@@ -415,6 +441,7 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
     if (isOn(settings, 'b_score') && !p.page.score?.done && !(p.page.score?.fails >= 2)) return startJob(p.id, 'polish', (step) => polishPage(p.id, step), async (ok, why) => { if (ok) return go(); console.error('polish', why); const { data } = await db.from('products').select('page').eq('id', p.id).single(); const s = data?.page?.score || {}; await db.from('products').update({ page: { ...data?.page, score: { ...s, fails: (s.fails || 0) + 1, ...(s.fails ? { done: true, failed: why } : {}) } } }).eq('id', p.id); await go(); });
     if (!p.upsells && Deno.env.get('SHOPIFY_CLIENT_ID') && Deno.env.get('SHOPIFY_CLIENT_SECRET')) return startJob(p.id, 'upsells', (step) => pickUpsells(p.id, step), async () => { await db.from('products').update({ upsells: [] }).eq('id', p.id).is('upsells', null); await go(); });
     if (!p.review_guide && optionsFor(settings, p).reviews === 'slots') return startJob(p.id, 'guide', () => studyBuyers(p.id), async (ok, why) => { if (!ok) await db.from('products').update({ review_guide: { failed: why } }).eq('id', p.id); await go(); });
+    if (wantsDesign(p, settings) && !rs.design_failed) return startJob(p.id, 'design', (step) => designPage(p.id, step), async (ok, why) => { if (!ok) await note('design_failed', why); await go(); });
     if (needsFit(p.page, lookFor(p.template_base)?.base) && !rs.fit_failed) return startJob(p.id, 'fit', (step) => fitPage(p.id, step), async (ok, why) => { if (!ok) await note('fit_failed', why); await go(); });
     if (p.auto_draft && !p.shopify_product_id) {
       const page = p.page, stops = checkPage(page, { product: p, assets, settings, permissions }).filter((x: any) => x.level === 'stop'); if (stops.length) return stop(`Your page is ready, but fix this before the draft. ${stops[0].where}: ${stops[0].msg}`);
@@ -527,6 +554,9 @@ const actions: Record<string, (b: any, jwt: string) => Promise<any>> = {
       must(await db.from('products').update({ page, page_checks: checks, ...(['researching', 'building', 'ready'].includes(c.product.status) ? { status: checks.some((x: any) => x.level === 'stop') ? 'building' : 'ready' } : {}) }).eq('id', product_id).select('id')); });
   },
 
+  async design_page({ product_id, how }) {
+    if (!isId(product_id)) throw new Say('Pick a product first.'); return startJob(product_id, 'design', (step) => designPage(product_id, step, String(how || '').trim().slice(0, 600)));
+  },
   async build_draft({ product_id, confirm }) {
     if (!isId(product_id)) throw new Say('Pick a product first.'); if (confirm !== true) throw new Say('Click yes first.');
     const first = await context(product_id); if (first.product.status === 'killed') throw new Say('This product was killed. Bring it back first.');

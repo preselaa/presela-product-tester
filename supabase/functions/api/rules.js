@@ -1,6 +1,7 @@
 // Every rule the tool follows, in one list. The Rules page shows it, and the engine reads the same list, so what you see is what it does.
 // Your changes are kept in settings.rules as { off: [ids], text: { id: "new words" } }. The words here are the starting point.
 
+import { KINDS } from './design.js';
 /** kind: write, photos, upsells = plan, score = told to Claude, so the words can be changed (judge = the criteria report, adcopy = ad ideas). check, build = done by code, so they can only be on or off. */
 export const GROUPS = [
   ['How hard it sells', 'write', [
@@ -46,7 +47,7 @@ export const GROUPS = [
   ['What goes in each part', 'write', [
     ['w_title', `title: 2 to 6 plain words.`],
     ['w_hook', `hook: one line above the price, 4 to 12 words. The pain, then the fix. Like "Get off your knees. Rip out years of grime standing up."`],
-    ['w_benefits', `benefits: exactly 5, under 9 words each, no period. The five things that make them want it now. Pick the icon that fits each.`],
+    ['w_benefits', `benefits: 3, or 4 only when the fourth is just as strong. Under 7 words each, no period. The things that make them want it right now, best first. Pick the icon that fits each.`],
     ['w_desc', `description: first line is a bold punch at the problem, under 14 words. Then a new line with 1 or 2 short sentences. Under 45 words in total.`],
     ['w_bullets', `bullets: 5 or 6. bold is 2 to 5 words. text is under 12 words and says what that means for them. Do not repeat the benefits word for word.`],
     ['w_pitch', `pitch_2 and pitch_3: a reason to grab two or three, under 7 words, like "One for each bathroom". No savings or prices.`],
@@ -55,6 +56,20 @@ export const GROUPS = [
     ['w_faqs', `faqs: 4 to 6. Pick the biggest reasons a buyer would NOT buy this product, such as will it work for me, is it hard to use, will it last, does it fit, is it worth it over a cheap one. Ask each one the way a doubtful buyer would say it. Answer in 1 to 3 short sentences: a straight answer first, then the fact that proves it, then what it means for them. Leave out any doubt the FACTS cannot answer and pick another. No delivery or refund questions.`, 'The page holds up to 6. Your template adds 3 of its own.'],
     ['w_videos', `video_sections: only when VIDEOS are listed. Each has a heading that sells, a body under 25 words and 1 to 3 video_numbers. Group videos that prove the same kind of thing. Give a video that proves one big benefit its own section. Put a before and an after side by side. Video 1 already plays near the top, so use the others here, and leave this empty when there is only one. If you were not told what a video shows, keep its heading about the main benefit and never describe the video.`, 'Up to 6 videos on a page and 3 in one section.'],
     ['w_seo', `seo_title under 60 letters, seo_description under 150 letters.`]]],
+  ['How the page looks', 'design', [
+    ['d_color', `Pick ONE accent color that fits this product and makes the photos pop. Take it from the product, or from the feeling the buyer wants. Black for tough tools. Green for pets, plants and cleaning. Deep orange or red for heat, pain and fights with a problem. Pink or wine for love and gifts. Teal or blue for water and calm. It has to stand out next to the photos, never blend in.`],
+    ['d_brand', `Use the store's own dark blue only when it really is the best fit, like calm, trust, water, night or home safety. Do not use it because it is easy.`],
+    ['d_few', `One accent color, near-black and white. Never plan a page with many colors.`],
+    ['d_pick', `Pick the sections THIS product needs. Something with a strong number gets the giant number. Something you put up or put together gets the steps. Something with several jobs gets the tabs. A pain people live with gets "Sound familiar?". Do not pick a section only to fill the page.`],
+    ['d_room', `Fewer, stronger sections when there are few facts or photos. Never stretch one fact over two sections.`],
+    ['d_start', `Open with a punch: the moving strip or the four facts, then right away the section that attacks the old way or hits the pain.`],
+    ['d_new', `Every section gives a new reason to buy. Never repeat the hook, the benefits, the table or another section.`],
+    ['d_loud', `Headings are short fights, 2 to 7 words. Split each one: heading is the setup, accent is the punch that shows in color. "Get off" + "your knees." "Cheap magnets" + "quit at 2."`],
+    ['d_short', `Very few words. Buyers are older and will not read much. One idea in a section, text under 25 words.`],
+    ['d_urgent', `Always include the deal and the clock near the end, and the two choices last. Make waiting feel like losing: one more night of the same problem.`],
+    ['d_buttons', `Button words are what they get, 2 to 4 words, like "End the fight" or "Get my hands back". Never "Learn more" or "Shop now". About every second section has a button.`],
+    ['d_photo', `Give each photo the section where it proves the words. Do not use the same photo twice while another one is free.`]]],
+  ['Sections it can pick from', 'kinds', Object.entries(KINDS).map(([k, v]) => [`k_${k}`, v.tells, v.name])],
   ['Picking photos', 'photos', [
     ['p_brand', `Set other_brand true if you can see any brand name, logo, store name or watermark on the product, box or picture. Common safety marks and plain size words are not brands.`, 'Marked photos wait for you to say "It\'s fine".'],
     ['p_customer', `Set customer_photo true if it looks like a photo a buyer took for a review.`, 'These are left off the page.'],
@@ -100,6 +115,7 @@ export const GROUPS = [
     ['b_ads', `Write ad ideas after the page is done`, 'Costs about 4 cents a product. Off: you can still press the button on the Ads tab.'],
     ['b_plan', `Study the competitors and plan the page before writing it`, 'Off: cheaper, but the page is weaker.'],
     ['b_score', `Score every page out of 100 before it can go live, and rewrite the weak parts when it scores too low`, 'It rewrites up to 2 times and keeps the best one. The score is about the words. It does not predict sales.'],
+    ['b_design', `Give every Universal Pro page its own custom design, color and sections`, 'Costs about 5 cents a product. Off: plain picture sections in your brand color.'],
     ['b_date', `Set the "delivery by" date from your fastest delivery days`, 'Off: it keeps the date setting that is on the template.'],
     ['b_storefaq', `Keep your template's shipping, tracking and refund questions`, 'Off: only the questions Claude wrote show.'],
     ['b_chrome', `A new page color also changes the logo, footer and cart drawer on that page`, 'Off: the logo, footer and cart drawer keep your normal color.'],
