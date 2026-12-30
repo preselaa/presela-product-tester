@@ -309,7 +309,7 @@ async function makeDraft(product_id: string, step: Step) {
   const page = await verify(p, p.page).catch((e) => { console.error('claims not checked', e.message); return { ...p.page, checked_key: null }; }), checks = checkPage(page, c), stops = checks.filter((x: any) => x.level === 'stop' || (p.status === 'live' && x.level === 'later'));
   must(await db.from('products').update({ page, page_checks: checks }).eq('id', p.id).select('id'));
   if (stops.length) throw new Error(`${stops.length} thing${stops.length > 1 ? 's' : ''} to fix first: ${stops[0].where}: ${stops[0].msg}`);
-  const live = p.status === 'live', picked = c.assets.filter((a) => a.selected), handle = p.shopify_handle || slug(page.title);
+  const live = p.status === 'live', picked = c.assets.filter((a) => a.selected), taken = async (h: string) => (await shop.gql(shop.Q.byHandle, { q: `handle:${h}` })).products.nodes.some((x: any) => x.handle === h); let handle = p.shopify_handle || slug(page.title);
 
   const look = lookFor(p.template_base); if (!look) throw new Error('Pick a page style first.');
   await step(`Copying your ${look.name} page`, 10); const baseFile = fileFor(look.base), plain = p.template_base === 'store';
@@ -318,7 +318,7 @@ async function makeDraft(product_id: string, step: Step) {
   if (plain && !('sections/custom-liquid.liquid' in tf)) throw new Error('This theme has no "Custom liquid" section, so the tool cannot build on it.');
   if (!plain && !tf['snippets/presela-purchase.liquid']?.includes(MARK)) throw new Error('The one-time theme update is not live yet. See Setup.');
   const suffix = p.template_suffix || `${p.template_base}${MARK}${slug(page.title, 28)}-${p.id.slice(0, 4)}`;
-  if (!p.shopify_product_id) { const d = await shop.gql(shop.Q.byHandle, { q: `handle:${handle}` }); if (d.products.nodes.some((x: any) => x.handle === handle)) throw new Error(`You already have a product called "${page.title}". Change the title a little.`); }
+  if (!p.shopify_product_id && await taken(handle)) handle = `${handle}-${p.id.slice(0, 4)}`; // same name as another product: it gets its own link, and nothing stops
   const old = await gh.readTemplate(suffix); if (old && !p.template_suffix) throw new Error('A page file with this name already exists. Change the title a little.');
 
   let k = 0; const began = Date.now();
