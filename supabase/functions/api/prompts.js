@@ -98,7 +98,7 @@ FILL IN
 - color: the accent as #rrggbb. It carries white words on buttons, so keep it deep and strong. own_brand: true to use the store's dark blue #19376a instead. why: one short plain sentence on why this color fits.
 - voice: the heading style. ${Object.entries(VOICES).map(([k, v]) => `${k} = ${v[6]}`).join(' ')}
 - button: ${Object.entries(BUTTONS).map(([k, v]) => `${k} = ${v}`).join(', ')}.
-- photos: for every photo, the biggest box that shows the product or the hands using it with NO printed words, badges, arrows or cut-off circles in it. left, top, right and bottom are percent of the photo, 0 to 100. Use 0, 0, 100, 100 for a clean photo. words: true when anything is printed on the photo.
+- photos: for every photo, the biggest box that shows the product or the hands using it with NO printed words, badges, arrows or cut-off circles in it. The product itself always stays fully in the box: when the words can't be cut off without cutting the product, keep the product and leave the words in. Never give a box that shows only a hand, a jar or a background. left, top, right and bottom are percent of the photo, 0 to 100. Use 0, 0, 100, 100 for a clean photo. words: true when anything is printed on the photo.
 - sections: kind and tone from the list. photo is the photo number, or 0. Fields a section does not use are empty text, 0 or an empty list. Plain text only.
 HOW TO WRITE
 ${lines(st, 'How it sounds')}
