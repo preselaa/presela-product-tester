@@ -92,7 +92,7 @@ export function applyDesign(t, d, { images, settings, title, accent }) {
   ids.splice(Math.min(2, ids.length), 0, ...vids); const css = t.order.indexOf('presela_story'); t.order.splice((css >= 0 ? css : t.order.indexOf(main)) + 1, 0, ...ids);
   const faq = t.order.findIndex((k) => S[k].type === 'presela-product-faq'); if (last) t.order.splice(faq < 0 ? t.order.length : faq, 0, last);
   S.pt_design_js = block('Design code', o.js); t.order.push('pt_design_js');
-  const spots = (x) => (x?.block_order || Object.keys(x?.blocks || {})).flatMap((k) => [x.blocks[k], ...spots(x.blocks[k])]), host = spots({ blocks: S[main].blocks }).find((b) => b.type === 'custom-liquid' && typeof b.settings?.custom_liquid === 'string');
+  const spots = (x) => (x?.block_order || Object.keys(x?.blocks || {})).flatMap((k) => [x.blocks[k], ...spots(x.blocks[k])]), /* never the empty review spot: the page takes that one away */ host = spots({ blocks: S[main].blocks }).find((b) => b.type === 'custom-liquid' && !b.disabled && typeof b.settings?.custom_liquid === 'string' && !b.settings.custom_liquid.includes('data-pt-'));
   if (host) host.settings.custom_liquid = o.look + host.settings.custom_liquid; else { S.pt_design_look = block('Design colors', o.look); t.order.splice(t.order.indexOf(main) + 1, 0, 'pt_design_look'); }
   return t;
 }
@@ -107,7 +107,7 @@ export function crop(info, ratio) {
 }
 export function drawDesign(d, { images, settings, title, accent }) {
   const file = (id) => String(images[id] || '').replace(/[^\w. -]/g, ''), P = palette(accent), v = VOICES[d.voice] || VOICES.wide;
-  const src = (id) => `src="{{ '${file(id)}' | file_img_url: '1400x' }}"`;
+  const src = (id) => `src="{{ '${file(id)}' | file_url: width: 1400 }}"`;
   const pic = (id, ratio = 1, inside = '') => (file(id) ? `<div class="px-pic" style="--r:${ratio};${crop(d.photos?.[id], ratio)}"><img ${src(id)} alt="${esc(title)}" loading="lazy">${inside}</div>` : '');
   const head = (s) => (s.heading || s.accent ? `<h2>${esc(s.heading)}${s.accent ? `${s.heading ? ' ' : ''}<em>${esc(s.accent)}</em>` : ''}</h2>` : '') + (s.text ? `<p class="px-t">${esc(s.text)}</p>` : '');
   const btn = (s) => (s.button ? `<button type="button" class="px-btn" data-px-buy>${esc(s.button)}${ico('arrow-right')}</button>` : ''), wrap = (s, cls, html) => `<div class="px px-${s.tone} ${cls}"><div class="px-in">${html}</div></div>`;

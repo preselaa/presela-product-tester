@@ -186,5 +186,8 @@ test('the custom design: one color, sections only with what they need, no empty 
   assert.ok(crop({ box: [0, 50, 100, 100], ratio: 1 }, 1).startsWith('--w:200%'));
   const t = buildTemplate(base, { look: 'universal-pro', page: { ...full, design: d }, settings, reviews: [], images: { a: 'a.jpg' }, options: { ...optionsFor(settings, { page: { design: d } }), reviews: 'slots' } }), txt = JSON.stringify(t), at = (k) => t.order.indexOf(k);
   assert.ok(!t.order.some((k) => k.startsWith('pt_story'))); assert.ok(at('pt_design_1') === at('presela_story') + 1 && at('pt_design_5') > at('presela_promise') && at('pt_design_5') < at('presela_faq')); assert.equal([txt.includes('px-look'), txt.includes('{{ evil }}'), txt.includes('<b>Now'), txt.includes('sold out 12 times')].join(), 'true,false,false,true'); assert.ok(!txt.includes('<b>Now') && txt.includes('sold out 12 times'));
+  const all = (x) => Object.values(x?.blocks || {}).flatMap((b) => [b, ...all(b)]), holder = Object.values(t.sections).flatMap((x) => [x, ...all(x)]).filter((b) => b.settings?.custom_liquid?.includes('id="px-look"'));
+  assert.equal(holder.length, 1); assert.ok(!holder[0].settings.custom_liquid.includes('data-pt-')); // the page deletes the empty review spot, so the styles can't live there
+  assert.ok(!/\.webp' \| file_img_url/.test(txt) && !Object.entries(t.sections).some(([k, x]) => k.startsWith('pt_design') && x.settings.custom_liquid.includes('file_img_url'))); // that filter shows "No image" for .webp
   assert.equal(optionsFor(settings, { page: { design: d } }).color, d.accent); assert.equal(optionsFor(settings, { page: { design: d }, page_options: { color: 'black' } }).color, 'black'); assert.equal(Object.keys(KINDS).length, 14);
 });
